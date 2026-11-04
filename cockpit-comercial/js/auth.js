@@ -11,9 +11,17 @@ window.Cockpit = window.Cockpit || {};
 
 Cockpit.Auth = (function () {
   const SESSION_KEY = 'cockpit_admin_unlocked';
+  // Chave que o servidor devolve com a senha certa: vai junto em toda gravação (vale 6 horas).
+  const CHAVE_KEY = 'cockpit_admin_chave';
 
   function isUnlocked() {
-    return sessionStorage.getItem(SESSION_KEY) === '1';
+    return sessionStorage.getItem(SESSION_KEY) === '1' && !!sessionStorage.getItem(CHAVE_KEY);
+  }
+
+  // Chave venceu no servidor: volta a pedir a senha.
+  function esquecer() {
+    sessionStorage.removeItem(SESSION_KEY);
+    sessionStorage.removeItem(CHAVE_KEY);
   }
 
   // Resolve { ok, erro }. Sem Content-Type de propósito (ver sync.js).
@@ -21,15 +29,19 @@ Cockpit.Auth = (function () {
     return fetch(Cockpit.Sync.SYNC_URL, { method: 'POST', body: JSON.stringify({ action: 'usuariosConferirCockpit', senha: senha.trim() }) })
       .then(function (r) { return r.json(); })
       .then(function (r) {
-        if (r && r.ok === true) { sessionStorage.setItem(SESSION_KEY, '1'); return { ok: true }; }
+        if (r && r.ok === true) {
+          sessionStorage.setItem(SESSION_KEY, '1');
+          if (r.chave) sessionStorage.setItem(CHAVE_KEY, r.chave);
+          return { ok: true };
+        }
         return { ok: false, erro: (r && r.erro) || 'Senha incorreta.' };
       })
       .catch(function () { return { ok: false, erro: 'Sem conexão com o servidor. Tente de novo.' }; });
   }
 
   // Abre o modal de senha se necessário; chama onSuccess() quando liberado
-  // (imediatamente, se já desbloqueado nesta aba).
-  function requireUnlock(onSuccess) {
+  // (imediatamente, se já desbloqueado nesta aba) e onCancel() se a pessoa desistir.
+  function requireUnlock(onSuccess, onCancel) {
     if (isUnlocked()) { onSuccess(); return; }
 
     const modal = document.getElementById('modalSenhaAdmin');
@@ -63,6 +75,7 @@ Cockpit.Auth = (function () {
     function cancelar() {
       modal.classList.remove('open');
       limpar();
+      if (onCancel) onCancel();
     }
     function limpar() {
       document.getElementById('btnConfirmarSenhaAdmin').removeEventListener('click', confirmar);
@@ -87,6 +100,7 @@ Cockpit.Auth = (function () {
 
   return {
     isUnlocked: isUnlocked,
+    esquecer: esquecer,
     requireUnlock: requireUnlock,
     currentUserName: currentUserName
   };

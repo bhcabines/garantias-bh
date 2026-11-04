@@ -288,6 +288,10 @@
           <input type="checkbox" id="uForcarTroca" checked style="width:16px;height:16px">
           Senha temporária — exigir troca no próximo login
         </label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;color:var(--dark);margin:-8px 0 16px;cursor:pointer">
+          <input type="checkbox" id="uSemHorario" style="width:16px;height:16px">
+          Pode usar o Cockpit fora do horário (o horário é seg a sex das 8h às 18h e sáb das 8h às 12h; administrador sempre pode)
+        </label>
         <div style="font-size:.72rem;font-weight:700;color:#999;text-transform:uppercase;letter-spacing:.4px;margin-bottom:8px">Projetos liberados</div>
         <div class="projetos-check" id="projetosCheck"></div>
         <input type="hidden" id="uEditId">
@@ -492,10 +496,12 @@ function erroLogin(msg) {
   document.getElementById('loginSenha').value = '';
 }
 
-// Administrador vê todos os projetos; a sessão nunca guarda senha.
-function entrar(user, chave) {
+// Administrador vê todos os projetos; a sessão nunca guarda senha. "sessao" é a
+// chave de login que o servidor exige pra entregar os dados do Cockpit.
+function entrar(user, chave, sessaoServidor) {
   const s = semSegredos(user);
   if (s.isAdmin) s.projetos = PROJETOS.map(p => p.id);
+  if (sessaoServidor) s.sessao = sessaoServidor;
   if (chave) sessionStorage.setItem('admin_chave', chave);
   saveSession(s);
   registrarLog(s, 'Login');
@@ -530,7 +536,7 @@ async function fazerLogin() {
   if (!r) { erroLogin('Sem conexão com o servidor. Confira a internet e tente de novo.'); return; }
   if (!r.ok) { erroLogin(r.erro); return; }
   if (r.usuario.trocarSenhaObrigatoria) { abrirTrocaSenhaObrigatoria(r.usuario, senha); return; }
-  entrar(r.usuario, r.chave);
+  entrar(r.usuario, r.chave, r.sessao);
 }
 
 /* =========================================================
@@ -585,7 +591,7 @@ document.getElementById('btnConfirmarTrocaSenha').addEventListener('click', asyn
   document.getElementById('trocarSenhaOverlay').style.display = 'none';
   _usuarioTrocandoSenha = null;
   _senhaTemporaria = '';
-  entrar(r.usuario, r.chave);
+  entrar(r.usuario, r.chave, r.sessao);
 });
 
 document.getElementById('novaSenha2').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('btnConfirmarTrocaSenha').click(); });
@@ -601,8 +607,12 @@ function iniciarSessao(user) {
 document.getElementById('btnSair').addEventListener('click', () => {
   const user = getSession();
   if (user) registrarLog(user, 'Logout');
+  // keepalive: o aviso de saída chega ao servidor mesmo com a página recarregando logo em seguida.
+  if (user && user.sessao) fetch(SYNC_URL, { method: 'POST', body: JSON.stringify({ action: 'usuariosSair', sessao: user.sessao }), keepalive: true }).catch(function () {});
   clearSession();
   sessionStorage.removeItem('admin_chave');
+  sessionStorage.removeItem('cockpit_admin_chave');
+  sessionStorage.removeItem('cockpit_admin_unlocked');
   location.reload();
 });
 
@@ -752,10 +762,11 @@ document.getElementById('btnSalvarUsuario').addEventListener('click', async () =
   const projetos = Array.from(document.querySelectorAll('#projetosCheck input:checked')).map(c => c.value);
   if (!projetos.length) { alert('Selecione ao menos um projeto.'); return; }
   const trocarSenhaObrigatoria = document.getElementById('uForcarTroca').checked;
+  const cockpitSemHorario = document.getElementById('uSemHorario').checked;
 
   const btn = document.getElementById('btnSalvarUsuario');
   btn.disabled = true;
-  const r = await chamarAdmin({ action: 'usuariosSalvar', usuario: { id: editId, nome: nome, senha: senha, projetos: projetos, trocarSenhaObrigatoria: trocarSenhaObrigatoria } });
+  const r = await chamarAdmin({ action: 'usuariosSalvar', usuario: { id: editId, nome: nome, senha: senha, projetos: projetos, trocarSenhaObrigatoria: trocarSenhaObrigatoria, cockpitSemHorario: cockpitSemHorario } });
   btn.disabled = false;
   if (!r) return;
   usuariosAdmin = r.usuarios;
@@ -771,6 +782,7 @@ function limparFormUsuario() {
   document.getElementById('uSenha').placeholder = 'Senha de acesso';
   document.getElementById('uEditId').value = '';
   document.getElementById('uForcarTroca').checked = true;
+  document.getElementById('uSemHorario').checked = false;
   document.getElementById('btnCancelarEdicao').style.display = 'none';
   buildProjetosCheck();
 }
@@ -783,6 +795,7 @@ function editarUsuario(id) {
   document.getElementById('uSenha').placeholder = 'Deixe em branco pra manter a senha atual';
   document.getElementById('uEditId').value = user.id;
   document.getElementById('uForcarTroca').checked = !!user.trocarSenhaObrigatoria;
+  document.getElementById('uSemHorario').checked = !!user.cockpitSemHorario;
   document.getElementById('btnCancelarEdicao').style.display = 'inline-block';
   buildProjetosCheck(user.projetos);
   document.getElementById('uNome').focus();
@@ -815,8 +828,9 @@ function renderTabelaUsuarios(aviso) {
       return `<span class="badge-proj">${escHtml(p ? p.nome : pid)}</span>`;
     }).join('');
     const trocaNota = u.trocarSenhaObrigatoria ? ' <span title="Vai ter que trocar a senha no próximo login" style="font-size:.7rem;color:#c2410c">🔑 senha temporária</span>' : '';
+    const horarioNota = u.cockpitSemHorario && !u.isAdmin ? ' <span title="Pode usar o Cockpit fora do horário" style="font-size:.7rem;color:#1d4ed8">🕘 Cockpit a qualquer hora</span>' : '';
     tbody.innerHTML += `<tr>
-      <td><strong>${escHtml(u.nome)}</strong>${trocaNota}</td>
+      <td><strong>${escHtml(u.nome)}</strong>${trocaNota}${horarioNota}</td>
       <td>${badges}</td>
       <td style="white-space:nowrap">
         <button class="btn-danger" onclick="editarUsuario('${escHtml(u.id)}')">Editar</button>

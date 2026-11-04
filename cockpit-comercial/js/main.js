@@ -115,9 +115,20 @@
     }
   }
 
+  // De 5 em 5 minutos pergunta ao servidor se ainda está no horário do Cockpit:
+  // quem deixou a página aberta depois das 18h vê a tela de "fora do horário";
+  // quando o horário volta, a página recarrega com os dados de agora.
+  function conferirHorario() {
+    const estavaFora = Cockpit.Sync.estaForaDoHorario();
+    Cockpit.Sync.fetchConfig().then(function () {
+      if (estavaFora) Cockpit.Sync.recarregar();
+    }).catch(function () {});
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     setHeaderDate();
     wireNav();
+    setInterval(conferirHorario, 5 * 60 * 1000);
 
     // Carrega o cache local imediatamente (não espera rede) e inicializa a UI;
     // quando o servidor responder, os dados são atualizados e as telas recalculadas.

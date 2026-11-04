@@ -316,3 +316,15 @@ button.ag-chip:hover{box-shadow:0 0 0 2px rgba(0,0,0,.12)}
   .plano-tipo{width:100%}
   .mem-linha{flex-direction:column;gap:2px}
 }
+
+/* Aviso de login (proteção do Cockpit) */
+.aviso-login{margin:0 0 18px;font-size:.84rem;font-weight:600}
+.aviso-login a{color:#991b1b;font-weight:800;margin-left:6px}
+
+/* Fora do horário do Cockpit: cobre tudo, até o que está guardado no aparelho */
+.fora-horario{position:fixed;inset:0;z-index:5000;background:var(--bg,#f6f5f4);display:flex;align-items:center;justify-content:center;padding:20px}
+.fh-caixa{background:var(--white);border:1px solid var(--border);border-radius:16px;padding:32px 28px;max-width:420px;text-align:center;box-shadow:0 10px 30px rgba(0,0,0,.08)}
+.fh-icone{font-size:2.4rem;margin-bottom:8px}
+.fh-caixa h2{font-size:1.15rem;margin-bottom:8px;color:var(--black)}
+.fh-msg{font-size:.88rem;color:var(--dark);line-height:1.5;margin-bottom:18px}
+.fh-caixa .btn{text-decoration:none}
