@@ -779,11 +779,29 @@ carregarUsuarios().finally(() => {
 
   const sessao = getSession();
   if (sessao) {
-    iniciarSessao(sessao);
+    iniciarSessao(atualizarProjetosDaSessao(sessao));
   } else {
     document.getElementById('loginNome').focus();
   }
 });
+
+// A sessão guarda os projetos liberados no dia do login. No atalho de app do
+// celular ninguém sai e entra de novo, então projeto liberado (ou criado) depois
+// não aparecia no menu. Ao abrir, refaz a lista com os usuários que acabaram de
+// vir do servidor (admin: todos os projetos). Só os projetos mudam.
+function atualizarProjetosDaSessao(sessao) {
+  let projetos = null;
+  if (sessao.isAdmin) {
+    projetos = PROJETOS.map(p => p.id);
+  } else {
+    const atual = getUsers().find(u => sessao.id ? u.id === sessao.id : u.nome.toLowerCase() === String(sessao.nome || '').toLowerCase());
+    if (atual) projetos = atual.projetos || [];
+  }
+  if (!projetos) return sessao;
+  const nova = Object.assign({}, sessao, { projetos: projetos });
+  saveSession(nova);
+  return nova;
+}
 </script>
 
 <script>
