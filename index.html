@@ -247,6 +247,23 @@
   &copy; <span>BH Cabines</span> — Sistema de Controles Internos
 </footer>
 
+<!-- ===== CONFIRMAR SENHA DE ADMINISTRADOR (antes de mexer no cadastro) ===== -->
+<div class="modal-overlay" id="modalSenhaAdmin" style="z-index:950">
+  <div class="modal-box" style="max-width:380px">
+    <div class="modal-head"><h3>🔒 Confirme sua senha</h3></div>
+    <div class="modal-body">
+      <p style="font-size:.82rem;color:var(--dark);margin-bottom:14px;line-height:1.5">Pra mexer no cadastro de usuários, entre de novo com o seu login de administrador.</p>
+      <div class="form-field" style="margin-bottom:10px"><label>Nome</label><input type="text" id="adminConfNome" autocomplete="username"></div>
+      <div class="form-field"><label>Senha</label><input type="password" id="adminConfSenha" autocomplete="current-password"></div>
+      <div class="login-error" id="adminConfErro"></div>
+      <div style="display:flex;gap:10px;margin-top:16px">
+        <button class="btn-salvar" id="btnAdminConfOk">Confirmar</button>
+        <button class="btn-danger" id="btnAdminConfCancelar">Cancelar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- ===== MODAL ADMIN ===== -->
 <div class="modal-overlay" id="modalAdmin">
   <div class="modal-box">
@@ -265,7 +282,7 @@
         <h4 style="font-size:.85rem;color:var(--dark);margin-bottom:14px">Cadastrar / Editar Usuário</h4>
         <div class="form-row">
           <div class="form-field"><label>Nome *</label><input type="text" id="uNome" placeholder="Nome do usuário"></div>
-          <div class="form-field"><label>Senha *</label><input type="password" id="uSenha" placeholder="Senha de acesso"></div>
+          <div class="form-field"><label>Senha</label><input type="password" id="uSenha" placeholder="Senha de acesso" autocomplete="new-password"></div>
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-size:.82rem;color:var(--dark);margin-bottom:16px;cursor:pointer">
           <input type="checkbox" id="uForcarTroca" checked style="width:16px;height:16px">
@@ -280,15 +297,13 @@
         </div>
 
         <div style="margin-top:22px;padding:14px 16px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px">
-          <strong style="font-size:.8rem;color:#15803d">✅ Sincronização automática</strong>
+          <strong style="font-size:.8rem;color:#15803d">🔒 Senhas protegidas</strong>
           <p style="font-size:.77rem;color:#166534;margin-top:6px;line-height:1.6">
-            Cadastrar, editar ou excluir um usuário já libera na hora para qualquer computador — não precisa mais baixar
-            e subir arquivo no GitHub. Se o usuário já estiver com a sessão aberta, ele precisa deslogar e logar de novo
-            pra ver os projetos atualizados.
+            Cadastrar, editar ou excluir um usuário já vale na hora para qualquer computador e celular (quem já está
+            logado vê os projetos novos ao abrir o sistema). As senhas ficam só no servidor, embaralhadas: ninguém
+            consegue ver uma senha, nem o administrador. Esqueceu? Edite o usuário, digite uma senha nova e deixe
+            marcada a troca no próximo login.
           </p>
-          <button class="btn-salvar" onclick="exportarUsuarios()" style="margin-top:10px;background:#6b7280">
-            📥 Exportar backup (usuarios.js)
-          </button>
         </div>
 
         <table class="tbl" style="margin-top:24px" id="tblUsuarios">
@@ -322,10 +337,10 @@
 <script>
 /* =========================================================
    CONFIGURAÇÕES
+   Nenhuma senha fica neste arquivo (ele é público): o login é conferido
+   no Apps Script (arquivo Usuarios.gs), que guarda as senhas embaralhadas
+   e nunca devolve nenhuma.
    ========================================================= */
-const ADMIN_NOME  = 'admin';
-const ADMIN_SENHA = 'helvecio';
-
 const PROJETOS = [
   {
     id: 'garantias', nome: 'Garantia', href: 'garantias.html',
@@ -378,11 +393,6 @@ const PROJETOS = [
    STORAGE
    ========================================================= */
 function getUsers()     { return window._USERS || JSON.parse(localStorage.getItem('auth_users') || '[]'); }
-function saveUsers(u)   {
-  window._USERS = u;
-  localStorage.setItem('auth_users', JSON.stringify(u));
-  pushUsuarios(u).catch(function () {});
-}
 function getLogs()      { return JSON.parse(localStorage.getItem('auth_logs') || '[]'); }
 function saveLogs(l)    { localStorage.setItem('auth_logs', JSON.stringify(l)); }
 function getSession()   { return JSON.parse(localStorage.getItem('auth_session') || 'null'); }
@@ -390,50 +400,43 @@ function saveSession(s) { localStorage.setItem('auth_session', JSON.stringify(s)
 function clearSession() { localStorage.removeItem('auth_session'); }
 
 /* =========================================================
-   USUÁRIOS — sincronizados pelo Apps Script (mesmo servidor dos outros
-   módulos), não mais por upload manual de usuarios.js no GitHub. Cadastrar/
-   editar/excluir um usuário aqui já libera na hora pra qualquer computador.
+   USUÁRIOS — ficam no Apps Script (Usuarios.gs), que confere o login.
+   Este aparelho só guarda id e projetos de cada um (pra atualizar o menu de
+   quem já está logado), nunca senha. Enquanto o Apps Script não tiver o
+   Usuarios.gs (servidorSeguro = false), o login usa o jeito antigo.
    ========================================================= */
-function pushUsuarios(users) {
-  // Sem header de Content-Type de propósito — setar 'application/json' força
-  // preflight CORS que o Apps Script não responde direito, e o envio falha
-  // silenciosamente (mesmo problema já visto e corrigido nos outros módulos).
-  return fetch(SYNC_URL, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'saveUsuarios', data: users, nome: (getSession() && getSession().nome) || ADMIN_NOME })
-  }).then(function (r) { return r.json(); });
+let servidorSeguro = false;
+
+// Sem header de Content-Type de propósito — setar 'application/json' força
+// preflight CORS que o Apps Script não responde direito, e o envio falha
+// silenciosamente (mesmo problema já visto e corrigido nos outros módulos).
+function apiPost(corpo) {
+  return fetch(SYNC_URL, { method: 'POST', body: JSON.stringify(corpo) }).then(function (r) { return r.json(); });
+}
+
+function semSegredos(u) {
+  const c = Object.assign({}, u);
+  delete c.senha; delete c.hash; delete c.sal;
+  return c;
 }
 
 async function carregarUsuarios() {
   try {
+    const st = await fetch(SYNC_URL + '?action=usuariosStatus&t=' + Date.now()).then(function (r) { return r.json(); });
+    servidorSeguro = !!(st && st.ok === true);
+  } catch (e) {}
+  try {
     const r = await fetch(SYNC_URL + '?action=getUsuarios&t=' + Date.now());
     const servidor = await r.json();
-    if (Array.isArray(servidor) && servidor.length > 0) {
+    if (Array.isArray(servidor)) {
+      // Servidor antigo manda as senhas: ficam só na memória desta aba, pro login do jeito antigo.
       window._USERS = servidor;
-      localStorage.setItem('auth_users', JSON.stringify(servidor));
-      return;
-    }
-
-    // Servidor ainda sem nada cadastrado (primeira vez após esta atualização) —
-    // semeia com o que já existir localmente ou no usuarios.js estático antigo,
-    // e envia pro servidor pra virar a fonte de verdade dali em diante.
-    let seed = JSON.parse(localStorage.getItem('auth_users') || '[]');
-    if (!seed.length) {
-      try {
-        const rLegado = await fetch('usuarios.js?t=' + Date.now());
-        const texto = await rLegado.text();
-        const match = texto.match(/window\.USUARIOS_CONFIG\s*=\s*(\[[\s\S]*?\]);/);
-        if (match) seed = JSON.parse(match[1]) || [];
-      } catch (eLegado) {}
-    }
-    if (seed.length) {
-      window._USERS = seed;
-      localStorage.setItem('auth_users', JSON.stringify(seed));
-      pushUsuarios(seed).catch(function () {});
+      localStorage.setItem('auth_users', JSON.stringify(servidor.map(semSegredos)));
     }
   } catch (e) {
-    // Fallback: usa o que está no localStorage (acesso offline ou servidor fora do ar)
-    const salvo = JSON.parse(localStorage.getItem('auth_users') || '[]');
+    // Sem conexão: o menu de quem já está logado usa o que estava guardado (sem senha).
+    const salvo = JSON.parse(localStorage.getItem('auth_users') || '[]').map(semSegredos);
+    localStorage.setItem('auth_users', JSON.stringify(salvo));
     if (salvo.length) window._USERS = salvo;
   }
 }
@@ -441,13 +444,11 @@ async function carregarUsuarios() {
 /* =========================================================
    AUTENTICAÇÃO
    ========================================================= */
-function autenticar(nome, senha) {
+// Só enquanto o Apps Script não tiver o Usuarios.gs: confere com a lista antiga (com senhas) da memória.
+function autenticarLocal(nome, senha) {
   nome = nome.trim();
   senha = senha.trim();
-  if (nome.toLowerCase() === ADMIN_NOME.toLowerCase() && senha === ADMIN_SENHA) {
-    return { id: '__admin__', nome: ADMIN_NOME, isAdmin: true, projetos: PROJETOS.map(p => p.id) };
-  }
-  const user = getUsers().find(u => u.nome.toLowerCase() === nome.toLowerCase() && u.senha === senha);
+  const user = getUsers().find(u => u.senha != null && u.nome.toLowerCase() === nome.toLowerCase() && u.senha === senha);
   return user || null;
 }
 
@@ -484,35 +485,64 @@ document.getElementById('btnLogin').addEventListener('click', fazerLogin);
 document.getElementById('loginSenha').addEventListener('keydown', e => { if (e.key === 'Enter') fazerLogin(); });
 document.getElementById('loginNome').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('loginSenha').focus(); });
 
-function fazerLogin() {
-  const nome  = document.getElementById('loginNome').value;
+function erroLogin(msg) {
+  const err = document.getElementById('loginError');
+  err.textContent = msg || 'Nome ou senha incorretos.';
+  err.style.display = 'block';
+  document.getElementById('loginSenha').value = '';
+}
+
+// Administrador vê todos os projetos; a sessão nunca guarda senha.
+function entrar(user, chave) {
+  const s = semSegredos(user);
+  if (s.isAdmin) s.projetos = PROJETOS.map(p => p.id);
+  if (chave) sessionStorage.setItem('admin_chave', chave);
+  saveSession(s);
+  registrarLog(s, 'Login');
+  iniciarSessao(s);
+}
+
+let _entrando = false;
+async function fazerLogin() {
+  if (_entrando) return;
+  const nome  = document.getElementById('loginNome').value.trim();
   const senha = document.getElementById('loginSenha').value;
-  const user  = autenticar(nome, senha);
+  document.getElementById('loginError').style.display = 'none';
+  if (!nome || !senha) { erroLogin('Digite o nome e a senha.'); return; }
 
-  if (!user) {
-    const err = document.getElementById('loginError');
-    err.style.display = 'block';
-    document.getElementById('loginSenha').value = '';
+  if (!servidorSeguro) {
+    const user = autenticarLocal(nome, senha);
+    if (!user) { erroLogin(); return; }
+    if (user.trocarSenhaObrigatoria) { abrirTrocaSenhaObrigatoria(user, senha); return; }
+    entrar(user);
     return;
   }
 
-  if (user.trocarSenhaObrigatoria) {
-    abrirTrocaSenhaObrigatoria(user);
-    return;
-  }
-
-  saveSession(user);
-  registrarLog(user, 'Login');
-  iniciarSessao(user);
+  const btn = document.getElementById('btnLogin');
+  _entrando = true;
+  btn.disabled = true;
+  btn.textContent = 'Entrando...';
+  let r = null;
+  try { r = await apiPost({ action: 'usuariosLogin', nome: nome, senha: senha }); } catch (e) {}
+  _entrando = false;
+  btn.disabled = false;
+  btn.textContent = 'Entrar';
+  if (!r) { erroLogin('Sem conexão com o servidor. Confira a internet e tente de novo.'); return; }
+  if (!r.ok) { erroLogin(r.erro); return; }
+  if (r.usuario.trocarSenhaObrigatoria) { abrirTrocaSenhaObrigatoria(r.usuario, senha); return; }
+  entrar(r.usuario, r.chave);
 }
 
 /* =========================================================
    TROCA DE SENHA OBRIGATÓRIA (primeiro acesso com senha temporária)
+   A senha temporária fica só na memória, pro servidor conferir de novo.
    ========================================================= */
 let _usuarioTrocandoSenha = null;
+let _senhaTemporaria = '';
 
-function abrirTrocaSenhaObrigatoria(user) {
+function abrirTrocaSenhaObrigatoria(user, senhaAtual) {
   _usuarioTrocandoSenha = user;
+  _senhaTemporaria = senhaAtual || '';
   document.getElementById('novaSenha1').value = '';
   document.getElementById('novaSenha2').value = '';
   document.getElementById('trocarSenhaErro').style.display = 'none';
@@ -522,37 +552,40 @@ function abrirTrocaSenhaObrigatoria(user) {
 
 function fecharTrocaSenhaObrigatoria() {
   _usuarioTrocandoSenha = null;
+  _senhaTemporaria = '';
   document.getElementById('trocarSenhaOverlay').style.display = 'none';
   document.getElementById('loginOverlay').style.display = 'flex';
   document.getElementById('loginSenha').value = '';
   document.getElementById('loginSenha').focus();
 }
 
-document.getElementById('btnConfirmarTrocaSenha').addEventListener('click', () => {
+function erroTroca(msg) {
+  const el = document.getElementById('trocarSenhaErro');
+  el.textContent = msg;
+  el.style.display = 'block';
+}
+
+document.getElementById('btnConfirmarTrocaSenha').addEventListener('click', async () => {
   if (!_usuarioTrocandoSenha) return;
   const nova = document.getElementById('novaSenha1').value;
   const confirmacao = document.getElementById('novaSenha2').value;
+  document.getElementById('trocarSenhaErro').style.display = 'none';
 
-  if (!nova || nova !== confirmacao) {
-    document.getElementById('trocarSenhaErro').style.display = 'block';
-    return;
-  }
+  if (!nova || nova !== confirmacao) { erroTroca('Preencha os dois campos e confirme que as senhas são iguais.'); return; }
+  if (!servidorSeguro) { erroTroca('O sistema está sendo atualizado. Tente de novo em alguns minutos.'); return; }
 
-  const users = getUsers();
-  const idx = users.findIndex(u => u.id === _usuarioTrocandoSenha.id);
-  if (idx < 0) { fecharTrocaSenhaObrigatoria(); return; }
+  const btn = document.getElementById('btnConfirmarTrocaSenha');
+  btn.disabled = true;
+  let r = null;
+  try { r = await apiPost({ action: 'usuariosTrocarSenha', nome: _usuarioTrocandoSenha.nome, senhaAtual: _senhaTemporaria, nova: nova }); } catch (e) {}
+  btn.disabled = false;
+  if (!r) { erroTroca('Sem conexão com o servidor. Confira a internet e tente de novo.'); return; }
+  if (!r.ok) { erroTroca(r.erro); return; }
 
-  users[idx].senha = nova;
-  users[idx].trocarSenhaObrigatoria = false;
-  saveUsers(users);
-
-  const userAtualizado = users[idx];
   document.getElementById('trocarSenhaOverlay').style.display = 'none';
   _usuarioTrocandoSenha = null;
-
-  saveSession(userAtualizado);
-  registrarLog(userAtualizado, 'Login');
-  iniciarSessao(userAtualizado);
+  _senhaTemporaria = '';
+  entrar(r.usuario, r.chave);
 });
 
 document.getElementById('novaSenha2').addEventListener('keydown', e => { if (e.key === 'Enter') document.getElementById('btnConfirmarTrocaSenha').click(); });
@@ -569,6 +602,7 @@ document.getElementById('btnSair').addEventListener('click', () => {
   const user = getSession();
   if (user) registrarLog(user, 'Logout');
   clearSession();
+  sessionStorage.removeItem('admin_chave');
   location.reload();
 });
 
@@ -606,12 +640,75 @@ function renderProjetos(user) {
 /* =========================================================
    UI: PAINEL ADMIN — TABS
    ========================================================= */
-document.getElementById('btnAdminPanel').addEventListener('click', () => {
+document.getElementById('btnAdminPanel').addEventListener('click', async () => {
+  if (!servidorSeguro) {
+    alert('O cadastro de usuários está sendo atualizado: falta instalar o Usuarios.gs no Apps Script.');
+    return;
+  }
   document.getElementById('modalAdmin').classList.add('open');
-  renderTabelaUsuarios();
   renderTabelaLogs();
+  usuariosAdmin = [];
+  renderTabelaUsuarios('Carregando...');
+  const r = await chamarAdmin({ action: 'usuariosLista' });
+  if (r) usuariosAdmin = r.usuarios;
+  renderTabelaUsuarios();
 });
 document.getElementById('closeAdmin').addEventListener('click', () => document.getElementById('modalAdmin').classList.remove('open'));
+
+/* ---------- Chave do administrador ----------
+   O login de administrador devolve uma chave que vale 6 horas nesta aba.
+   Venceu (ou a aba é nova): pede a senha de novo antes de mexer no cadastro. */
+let usuariosAdmin = [];   // lista do painel, vinda do servidor (sem senhas)
+
+async function chamarAdmin(corpo) {
+  let chave = sessionStorage.getItem('admin_chave') || '';
+  let r = null;
+  if (chave) { try { r = await apiPost(Object.assign({}, corpo, { chave: chave })); } catch (e) {} }
+  if (!chave || (r && r.semAcesso)) {
+    if (!(await pedirSenhaAdmin())) return null;
+    chave = sessionStorage.getItem('admin_chave');
+    try { r = await apiPost(Object.assign({}, corpo, { chave: chave })); } catch (e) { r = null; }
+  }
+  if (!r) { alert('Sem conexão com o servidor. Confira a internet e tente de novo.'); return null; }
+  if (!r.ok) { alert(r.erro || 'Não deu certo. Tente de novo.'); return null; }
+  return r;
+}
+
+function pedirSenhaAdmin() {
+  return new Promise(function (resolve) {
+    const modal = document.getElementById('modalSenhaAdmin');
+    const nomeEl = document.getElementById('adminConfNome');
+    const senhaEl = document.getElementById('adminConfSenha');
+    const erroEl = document.getElementById('adminConfErro');
+    const sessao = getSession() || {};
+    nomeEl.value = sessao.nome || '';
+    senhaEl.value = '';
+    erroEl.style.display = 'none';
+    modal.classList.add('open');
+    setTimeout(function () { (nomeEl.value ? senhaEl : nomeEl).focus(); }, 50);
+
+    function fim(ok) {
+      modal.classList.remove('open');
+      document.getElementById('btnAdminConfOk').onclick = null;
+      document.getElementById('btnAdminConfCancelar').onclick = null;
+      senhaEl.onkeydown = null;
+      resolve(ok);
+    }
+    async function confirmar() {
+      erroEl.style.display = 'none';
+      let r = null;
+      try { r = await apiPost({ action: 'usuariosLogin', nome: nomeEl.value.trim(), senha: senhaEl.value }); } catch (e) {}
+      senhaEl.value = '';
+      if (r && r.ok && r.chave) { sessionStorage.setItem('admin_chave', r.chave); fim(true); return; }
+      erroEl.textContent = !r ? 'Sem conexão com o servidor.' : (r.ok ? 'Esse usuário não é administrador.' : r.erro);
+      erroEl.style.display = 'block';
+      senhaEl.focus();
+    }
+    document.getElementById('btnAdminConfOk').onclick = confirmar;
+    document.getElementById('btnAdminConfCancelar').onclick = function () { fim(false); };
+    senhaEl.onkeydown = function (e) { if (e.key === 'Enter') confirmar(); };
+  });
+}
 
 document.querySelectorAll('.admin-tab').forEach(tab => {
   tab.addEventListener('click', () => {
@@ -643,28 +740,25 @@ function buildProjetosCheck(selecionados = []) {
 
 buildProjetosCheck();
 
-document.getElementById('btnSalvarUsuario').addEventListener('click', () => {
+// Cadastro e edição vão pro servidor; senha em branco na edição = mantém a atual.
+document.getElementById('btnSalvarUsuario').addEventListener('click', async () => {
   const nome  = document.getElementById('uNome').value.trim();
   const senha = document.getElementById('uSenha').value;
   const editId = document.getElementById('uEditId').value;
 
-  if (!nome || !senha) { alert('Preencha nome e senha.'); return; }
-  if (nome.toLowerCase() === ADMIN_NOME.toLowerCase()) { alert('Nome reservado.'); return; }
+  if (!nome) { alert('Preencha o nome.'); return; }
+  if (!editId && !senha) { alert('Preencha a senha do usuário novo.'); return; }
 
   const projetos = Array.from(document.querySelectorAll('#projetosCheck input:checked')).map(c => c.value);
   if (!projetos.length) { alert('Selecione ao menos um projeto.'); return; }
   const trocarSenhaObrigatoria = document.getElementById('uForcarTroca').checked;
 
-  const users = getUsers();
-  if (editId) {
-    const idx = users.findIndex(u => u.id === editId);
-    if (idx >= 0) { users[idx].nome = nome; users[idx].senha = senha; users[idx].projetos = projetos; users[idx].trocarSenhaObrigatoria = trocarSenhaObrigatoria; }
-  } else {
-    if (users.some(u => u.nome.toLowerCase() === nome.toLowerCase())) { alert('Já existe um usuário com este nome.'); return; }
-    users.push({ id: 'u_' + Date.now(), nome, senha, projetos, isAdmin: false, trocarSenhaObrigatoria });
-  }
-
-  saveUsers(users);
+  const btn = document.getElementById('btnSalvarUsuario');
+  btn.disabled = true;
+  const r = await chamarAdmin({ action: 'usuariosSalvar', usuario: { id: editId, nome: nome, senha: senha, projetos: projetos, trocarSenhaObrigatoria: trocarSenhaObrigatoria } });
+  btn.disabled = false;
+  if (!r) return;
+  usuariosAdmin = r.usuarios;
   limparFormUsuario();
   renderTabelaUsuarios();
 });
@@ -674,6 +768,7 @@ document.getElementById('btnCancelarEdicao').addEventListener('click', limparFor
 function limparFormUsuario() {
   document.getElementById('uNome').value = '';
   document.getElementById('uSenha').value = '';
+  document.getElementById('uSenha').placeholder = 'Senha de acesso';
   document.getElementById('uEditId').value = '';
   document.getElementById('uForcarTroca').checked = true;
   document.getElementById('btnCancelarEdicao').style.display = 'none';
@@ -681,10 +776,11 @@ function limparFormUsuario() {
 }
 
 function editarUsuario(id) {
-  const user = getUsers().find(u => u.id === id);
+  const user = usuariosAdmin.find(u => u.id === id);
   if (!user) return;
   document.getElementById('uNome').value = user.nome;
-  document.getElementById('uSenha').value = user.senha;
+  document.getElementById('uSenha').value = '';
+  document.getElementById('uSenha').placeholder = 'Deixe em branco pra manter a senha atual';
   document.getElementById('uEditId').value = user.id;
   document.getElementById('uForcarTroca').checked = !!user.trocarSenhaObrigatoria;
   document.getElementById('btnCancelarEdicao').style.display = 'inline-block';
@@ -692,33 +788,40 @@ function editarUsuario(id) {
   document.getElementById('uNome').focus();
 }
 
-function excluirUsuario(id) {
-  if (!confirm('Excluir este usuário?')) return;
-  saveUsers(getUsers().filter(u => u.id !== id));
+async function excluirUsuario(id) {
+  const user = usuariosAdmin.find(u => u.id === id);
+  if (!user || !confirm('Excluir o usuário ' + user.nome + '?')) return;
+  const r = await chamarAdmin({ action: 'usuariosExcluir', id: id });
+  if (!r) return;
+  usuariosAdmin = r.usuarios;
   renderTabelaUsuarios();
 }
 
-function renderTabelaUsuarios() {
+function escHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function renderTabelaUsuarios(aviso) {
   const tbody = document.querySelector('#tblUsuarios tbody');
-  const users = getUsers();
+  const users = usuariosAdmin;
   tbody.innerHTML = '';
   if (!users.length) {
-    tbody.innerHTML = '<tr class="tbl-empty"><td colspan="3">Nenhum usuário cadastrado.</td></tr>';
+    tbody.innerHTML = '<tr class="tbl-empty"><td colspan="3">' + (aviso || 'Nenhum usuário cadastrado.') + '</td></tr>';
     return;
   }
   users.forEach(u => {
-    const badges = u.projetos.map(pid => {
+    const badges = u.isAdmin ? '<span class="badge-proj">👑 Administrador: todos os projetos</span>' : u.projetos.map(pid => {
       const p = PROJETOS.find(x => x.id === pid);
-      return `<span class="badge-proj">${p ? p.nome : pid}</span>`;
+      return `<span class="badge-proj">${escHtml(p ? p.nome : pid)}</span>`;
     }).join('');
     const trocaNota = u.trocarSenhaObrigatoria ? ' <span title="Vai ter que trocar a senha no próximo login" style="font-size:.7rem;color:#c2410c">🔑 senha temporária</span>' : '';
     tbody.innerHTML += `<tr>
-      <td><strong>${u.nome}</strong>${trocaNota}</td>
+      <td><strong>${escHtml(u.nome)}</strong>${trocaNota}</td>
       <td>${badges}</td>
       <td style="white-space:nowrap">
-        <button class="btn-danger" onclick="editarUsuario('${u.id}')">Editar</button>
+        <button class="btn-danger" onclick="editarUsuario('${escHtml(u.id)}')">Editar</button>
         &nbsp;
-        <button class="btn-danger" onclick="excluirUsuario('${u.id}')">Excluir</button>
+        <button class="btn-danger" onclick="excluirUsuario('${escHtml(u.id)}')">Excluir</button>
       </td>
     </tr>`;
   });
@@ -751,26 +854,13 @@ function renderTabelaLogs() {
 }
 
 /* =========================================================
-   EXPORTAR usuarios.js
-   ========================================================= */
-function exportarUsuarios() {
-  const json = JSON.stringify(getUsers(), null, 2);
-  const content = 'window.USUARIOS_CONFIG = ' + json + ';\n';
-  const blob = new Blob([content], { type: 'application/javascript' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'usuarios.js';
-  a.click();
-}
-
-/* =========================================================
    INICIALIZAÇÃO
    ========================================================= */
 document.getElementById('headerDate').textContent = new Date().toLocaleDateString('pt-BR', {
   weekday: 'long', day: '2-digit', month: 'long', year: 'numeric'
 });
 
-// Carrega usuarios.js forçando versão fresca, depois libera o botão de login
+// Pergunta ao servidor como está o login e carrega os projetos de cada um, depois libera o botão de login
 carregarUsuarios().finally(() => {
   document.getElementById('loginCarregando').style.display = 'none';
   const btn = document.getElementById('btnLogin');
@@ -788,17 +878,16 @@ carregarUsuarios().finally(() => {
 // A sessão guarda os projetos liberados no dia do login. No atalho de app do
 // celular ninguém sai e entra de novo, então projeto liberado (ou criado) depois
 // não aparecia no menu. Ao abrir, refaz a lista com os usuários que acabaram de
-// vir do servidor (admin: todos os projetos). Só os projetos mudam.
+// vir do servidor (admin: todos os projetos). Sessão antiga também guardava a
+// senha neste aparelho: sai daqui.
 function atualizarProjetosDaSessao(sessao) {
-  let projetos = null;
-  if (sessao.isAdmin) {
-    projetos = PROJETOS.map(p => p.id);
-  } else {
-    const atual = getUsers().find(u => sessao.id ? u.id === sessao.id : u.nome.toLowerCase() === String(sessao.nome || '').toLowerCase());
-    if (atual) projetos = atual.projetos || [];
+  const nova = semSegredos(sessao);
+  const atual = getUsers().find(u => nova.id ? u.id === nova.id : String(u.nome || '').toLowerCase() === String(nova.nome || '').toLowerCase());
+  if (atual) {
+    nova.isAdmin = !!atual.isAdmin;
+    nova.projetos = atual.projetos || [];
   }
-  if (!projetos) return sessao;
-  const nova = Object.assign({}, sessao, { projetos: projetos });
+  if (nova.isAdmin) nova.projetos = PROJETOS.map(p => p.id);
   saveSession(nova);
   return nova;
 }

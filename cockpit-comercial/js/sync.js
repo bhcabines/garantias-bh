@@ -54,6 +54,7 @@ Cockpit.Sync = (function () {
   }
 
   return {
+    SYNC_URL: SYNC_URL,
     fetchConfig: fetchConfig,
     pushConfig: pushConfig,
     fetchVendedores: fetchVendedores,

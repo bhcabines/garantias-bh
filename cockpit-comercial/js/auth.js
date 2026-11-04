@@ -4,23 +4,27 @@
    Separado da senha de login global (index.html raiz) de propósito: quem tem
    o módulo liberado pelo menu não deve, por isso só, enxergar Configuração/
    Importação — só quem souber essa segunda senha.
+   A senha não fica neste arquivo (o site é público): o Apps Script confere
+   (Usuarios.gs, ação usuariosConferirCockpit).
    ============================================================================ */
 window.Cockpit = window.Cockpit || {};
 
 Cockpit.Auth = (function () {
-  const COCKPIT_ADMIN_SENHA = 'pandora@1234';
   const SESSION_KEY = 'cockpit_admin_unlocked';
 
   function isUnlocked() {
     return sessionStorage.getItem(SESSION_KEY) === '1';
   }
 
+  // Resolve { ok, erro }. Sem Content-Type de propósito (ver sync.js).
   function tryUnlock(senha) {
-    if (senha.trim() === COCKPIT_ADMIN_SENHA) {
-      sessionStorage.setItem(SESSION_KEY, '1');
-      return true;
-    }
-    return false;
+    return fetch(Cockpit.Sync.SYNC_URL, { method: 'POST', body: JSON.stringify({ action: 'usuariosConferirCockpit', senha: senha.trim() }) })
+      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        if (r && r.ok === true) { sessionStorage.setItem(SESSION_KEY, '1'); return { ok: true }; }
+        return { ok: false, erro: (r && r.erro) || 'Senha incorreta.' };
+      })
+      .catch(function () { return { ok: false, erro: 'Sem conexão com o servidor. Tente de novo.' }; });
   }
 
   // Abre o modal de senha se necessário; chama onSuccess() quando liberado
@@ -37,16 +41,24 @@ Cockpit.Auth = (function () {
     modal.classList.add('open');
     setTimeout(function () { input.focus(); }, 50);
 
+    let conferindo = false;
     function confirmar() {
-      if (tryUnlock(input.value)) {
-        modal.classList.remove('open');
-        limpar();
-        onSuccess();
-      } else {
-        erro.style.display = 'block';
-        input.value = '';
-        input.focus();
-      }
+      if (conferindo) return;
+      conferindo = true;
+      erro.style.display = 'none';
+      tryUnlock(input.value).then(function (r) {
+        conferindo = false;
+        if (r.ok) {
+          modal.classList.remove('open');
+          limpar();
+          onSuccess();
+        } else {
+          erro.textContent = r.erro;
+          erro.style.display = 'block';
+          input.value = '';
+          input.focus();
+        }
+      });
     }
     function cancelar() {
       modal.classList.remove('open');
