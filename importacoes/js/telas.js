@@ -14,8 +14,14 @@ const UI = {
   in: 200,             // itens do pedido visíveis
   pq: '',              // busca em produtos
   pf: '',              // filtro de fornecedor em produtos
-  pn: 60               // produtos visíveis
+  pn: 60,              // produtos visíveis
+  ff: 'abertos',       // filtro da lista de faltantes
+  fq: '',              // busca na lista de faltantes
+  fm: '',              // filtro de marca na lista de faltantes ('' = todas, '-' = sem marca)
+  fn: { cod: '', marca: '', desc: '', oem: '', q: '' },   // peça faltante sendo anotada
+  fnPid: ''            // produto já cadastrado com o mesmo código (traz a foto)
 };
+let fotoNova = '';     // foto da peça faltante sendo anotada (ainda sem linha)
 
 /* ---------- Pedaços reaproveitados ---------- */
 
@@ -110,6 +116,89 @@ function vPainel() {
   <div class="grid2">
     <div class="card"><h3 class="card-title">Atenção agora</h3>${al.length ? al.slice(0, 12).map(a => `<div class="alerta ${a.c}" data-a="${a.gar ? 'editGar' : 'ped'}" data-id="${esc(a.gar || a.id)}" ${a.aba ? `data-aba="${a.aba}"` : ''}><span class="ponto"></span><div><span class="alerta-tipo">${esc(a.tipo)}</span> ${esc(a.t)}<small>${esc(a.s)}</small></div></div>`).join('') : '<div class="vazio">Nada pendente. Vencimentos, atrasos, chegadas e documentos faltando aparecem aqui.</div>'}</div>
     <div class="card"><h3 class="card-title">Próximos pagamentos</h3>${prev.length ? `<div class="table-wrap"><table><tbody>${prev.sort((a, b) => a.data < b.data ? -1 : 1).slice(0, 8).map(x => `<tr class="clicavel" data-a="ped" data-id="${esc(x.p.id)}" data-aba="pagamentos"><td><span class="num">${fD(x.data)}</span><span class="td-sub">${esc(x.p.num)} · ${esc(fcurto(x.p.fornecedorId))}${x.desc ? ' · ' + esc(x.desc) : ''}</span></td><td class="tr"><b class="num">${fU(N(x.usd))}</b><span class="td-sub">${dias(x.data) < 0 ? '<span class="chip chip-vermelho">vencido</span>' : dias(x.data) === 0 ? 'hoje' : 'em ' + plural(dias(x.data), 'dia', 'dias')}</span></td></tr>`).join('')}</tbody></table></div>` : '<div class="vazio">Sem pagamentos previstos. Lance o sinal e o saldo de cada pedido na aba Pagamentos.</div>'}</div>
+  </div>`;
+}
+
+/* ---------- Lista de faltantes ---------- */
+// Cada peça faltante é um registro da coleção "rfq" com tipo "falta" (uma linha = um registro,
+// assim duas pessoas anotando ao mesmo tempo não apagam o que a outra escreveu).
+
+const SITU = [['cotar', 'A cotar'], ['cotando', 'Cotação pedida'], ['ok', 'Resolvido']];
+const FALTAS = () => S.rfq.filter(x => x.tipo === 'falta');
+const situ = x => x.situ || 'cotar';
+const marcaDe = x => String(x.marca || '').trim();
+// Marcas já usadas na lista (sem repetir por maiúscula/minúscula), em ordem alfabética.
+function marcasFaltas() {
+  const m = new Map();
+  FALTAS().forEach(x => { const v = marcaDe(x); if (v && !m.has(v.toUpperCase())) m.set(v.toUpperCase(), v); });
+  return [...m.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+}
+const daMarca = (x, fm) => !fm || (fm === '-' ? !marcaDe(x) : marcaDe(x).toUpperCase() === fm.toUpperCase());
+
+function fotoFalta(x) {
+  const src = FOTOS[x.id] || (x.pid && FOTOS[x.pid]);
+  return src ? `<img class="foto" src="${src}" alt="Foto" loading="lazy" data-a="ftFoto" data-id="${esc(x.id)}">`
+    : `<button type="button" class="foto-vazia" data-a="ftFoto" data-id="${esc(x.id)}" title="Pôr foto (ou cole com Ctrl+V)">+ foto</button>`;
+}
+
+function faltasFiltradas() {
+  const toks = UI.fq.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return FALTAS()
+    .filter(x => UI.ff === 'todos' || (UI.ff === 'abertos' ? situ(x) !== 'ok' : situ(x) === UI.ff))
+    .filter(x => daMarca(x, UI.fm))
+    .filter(x => { const t = [x.cod, x.marca, x.desc, x.oem].join(' ').toLowerCase() + ' ' + normO(x.oem).toLowerCase(); return toks.every(k => t.includes(k)); })
+    .sort((a, b) => (a.ts || 0) - (b.ts || 0));
+}
+
+function linhaFalta(x) {
+  const s = situ(x), id = esc(x.id);
+  const env = (x.envios || []).map(e => `${esc(fcurto(e.f))} em ${fD(e.d).slice(0, 5)}`).join(', ');
+  return `<tr data-falta="${id}">
+    <td data-l="Foto">${fotoFalta(x)}</td>
+    <td data-l="Código da peça"><input class="tbl-input cod" data-ft="cod" data-id="${id}" value="${esc(x.cod || '')}" aria-label="Código da peça"></td>
+    <td data-l="Marca"><input class="tbl-input marca" data-ft="marca" data-id="${id}" value="${esc(x.marca || '')}" list="listaMarcas" aria-label="Marca"></td>
+    <td data-l="Descrição" class="col-desc"><input class="tbl-input txt" data-ft="desc" data-id="${id}" value="${esc(x.desc || '')}" aria-label="Descrição"></td>
+    <td data-l="Código original"><input class="tbl-input cod" data-ft="oem" data-id="${id}" value="${esc(x.oem || '')}" aria-label="Código original"></td>
+    <td data-l="Qtd" class="tr"><input class="tbl-input curto" data-ft="q" data-id="${id}" value="${x.q === '' || x.q == null ? '' : esc(fQ(N(x.q)))}" inputmode="decimal" aria-label="Quantidade a cotar"></td>
+    <td data-l="Situação"><select class="sel-situ s-${s}" data-ft="situ" data-id="${id}" aria-label="Situação">${SITU.map(([k, l]) => `<option value="${k}" ${k === s ? 'selected' : ''}>${l}</option>`).join('')}</select>${env ? `<span class="td-sub">pedida a ${env}</span>` : ''}</td>
+    <td><button class="icon-btn" data-a="ftDel" data-id="${id}" title="Apagar da lista" aria-label="Apagar da lista">✕</button></td>
+  </tr>`;
+}
+
+function vFaltantes() {
+  const todas = FALTAS(), lista = faltasFiltradas();
+  const n = k => todas.filter(x => situ(x) === k).length;
+  const filtros = [['abertos', 'Em aberto', n('cotar') + n('cotando')], ['cotar', 'A cotar', n('cotar')], ['cotando', 'Cotação pedida', n('cotando')], ['ok', 'Resolvidos', n('ok')], ['todos', 'Todas', todas.length]];
+  const fn = UI.fn, fotoN = fotoNova || (UI.fnPid && FOTOS[UI.fnPid]);
+  const ms = marcasFaltas();
+  if (UI.fm && UI.fm !== '-' && !ms.some(m => m.toUpperCase() === UI.fm.toUpperCase())) UI.fm = '';
+  const semMarca = todas.filter(x => !marcaDe(x)).length;
+  return `${topo('Lista de faltantes', 'Peças que faltam e vão ser cotadas. Anote aqui, com foto, e gere a planilha de cotação pra mandar ao fornecedor.', `${n('ok') ? '<button class="btn blinha" data-a="ftLimpaOk">Limpar resolvidos</button>' : ''}<button class="btn bo" data-a="ftPlanilha">⬇ Planilha de cotação</button>`)}
+  <form class="card" id="formFalta" autocomplete="off" novalidate>
+    <h3 class="card-title">Anotar peça faltante</h3>
+    <div class="falta-campos">
+      <div class="field falta-foto"><span class="rotulo">Foto</span>${fotoN ? `<img class="foto" src="${fotoN}" alt="Foto da peça" data-a="ftFotoNova" title="Trocar a foto">` : '<button type="button" class="foto-vazia" data-a="ftFotoNova" title="Escolher foto (ou cole com Ctrl+V)">+ foto</button>'}</div>
+      <div class="field falta-cod"><label for="ftCod">Código da peça</label><input id="ftCod" name="cod" value="${esc(fn.cod)}"></div>
+      <div class="field falta-marca"><label for="ftMarca">Marca</label><input id="ftMarca" name="marca" list="listaMarcas" value="${esc(fn.marca)}" placeholder="Ex.: Volvo, Scania"></div>
+      <div class="field falta-desc"><label for="ftDesc">Descrição *</label><input id="ftDesc" name="desc" value="${esc(fn.desc)}"></div>
+      <div class="field falta-oem"><label for="ftOem">Código original</label><input id="ftOem" name="oem" value="${esc(fn.oem)}"></div>
+      <div class="field falta-q"><label for="ftQ">Qtd a cotar</label><input id="ftQ" name="q" inputmode="decimal" value="${esc(fn.q)}"></div>
+      <div class="field falta-botao"><button class="btn bo" type="submit">+ Adicionar</button></div>
+    </div>
+    <datalist id="listaMarcas">${ms.map(m => `<option value="${esc(m)}">`).join('')}</datalist>
+    <p class="dica" style="margin-top:10px">Enter adiciona e o cursor volta pro código, pronto pra próxima peça (a marca continua a mesma, pra anotar várias da mesma marca em seguida). Foto: clique no quadrinho ou copie a imagem e cole aqui (Ctrl+V). Código que já está em Produtos preenche a descrição sozinho.</p>
+  </form>
+  <div class="card">
+    <div class="btn-row-h" style="justify-content:space-between;margin-bottom:12px">
+      <div class="filtros">${filtros.map(([k, l, c]) => `<button class="filtro" data-a="filtroFalta" data-id="${k}" aria-pressed="${UI.ff === k}">${l} <span class="filtro-n">${c}</span></button>`).join('')}</div>
+      <div class="btn-row-h faltas-busca">
+        <select id="filtroMarca" style="width:auto" aria-label="Filtrar por marca"><option value="">Todas as marcas</option>${ms.map(m => `<option value="${esc(m)}" ${UI.fm.toUpperCase() === m.toUpperCase() ? 'selected' : ''}>${esc(m)} (${todas.filter(x => daMarca(x, m)).length})</option>`).join('')}${semMarca ? `<option value="-" ${UI.fm === '-' ? 'selected' : ''}>Sem marca (${semMarca})</option>` : ''}</select>
+        <input type="search" id="buscaFaltas" class="busca" placeholder="Procurar código, marca, descrição…" value="${esc(UI.fq)}">
+      </div>
+    </div>
+    ${lista.length ? `<div class="table-wrap"><table class="fichas faltas"><thead><tr><th>Foto</th><th>Código da peça</th><th>Marca</th><th>Descrição</th><th>Código original</th><th class="tr">Qtd</th><th>Situação</th><th></th></tr></thead><tbody>${lista.map(linhaFalta).join('')}</tbody></table></div>
+      <p class="dica" style="margin-top:8px">Mude direto na tabela: grava sozinho ao sair do campo. Pra pôr foto numa linha, clique no quadrinho dela ou ponha o cursor na linha e cole (Ctrl+V).</p>`
+      : `<div class="vazio">${todas.length ? 'Nenhuma peça neste filtro.' : 'Nenhuma peça anotada ainda. Use o quadro acima: código, marca, descrição, código original e quantidade.'}</div>`}
   </div>`;
 }
 
@@ -306,7 +395,7 @@ function cartaoFornecedor(f) {
     <div><span class="rotulo">Catálogos e arquivos</span>${arqs.length ? arqs.map(c => `<div class="arquivo"><button class="link" data-a="verArq" data-id="${esc(c.id)}">📎 ${esc(c.nome)}</button><span class="muted num">${fD(c.data)} <button class="icon-btn" data-a="delArqForn" data-id="${esc(f.id)}|${esc(c.id)}" title="Remover arquivo" aria-label="Remover arquivo">✕</button></span></div>`).join('') : '<p class="muted" style="margin-top:4px">Nenhum arquivo anexado.</p>'}</div>
     <div class="acoes">
       <button class="btn bo btn-pequeno" data-a="novoPed" data-id="${esc(f.id)}">+ Pedido</button>
-      <button class="btn blinha btn-pequeno" data-a="rfqAbrir" data-id="${esc(f.id)}">Pedir cotação${nRfq ? ` (${nRfq})` : ''}</button>
+      ${nRfq ? `<button class="btn blinha btn-pequeno" data-a="rfqAbrir" data-id="${esc(f.id)}">Lista de cotação (${nRfq})</button>` : ''}
       <button class="btn blinha btn-pequeno" data-a="anexarForn" data-id="${esc(f.id)}">📎 Anexar PDF/foto</button>
       <button class="btn blinha btn-pequeno" data-a="importar" data-id="${esc(f.id)}">📄 Planilha de preços</button>
     </div>
@@ -346,7 +435,7 @@ function cartaoProduto(p) {
       return `<span class="cmp-nome" data-a="editCot" data-id="${esc(c.id)}" title="${esc(fnome(c.fornecedorId))} · clique para editar">${esc(fcurto(c.fornecedorId))}</span><div class="cmp-trilho ${j === 0 ? 'melhor' : ''}"><i style="width:${mx ? N(c.preco) / mx * 100 : 0}%"></i></div><span class="cmp-valor">${fU(N(c.preco))}${j === 0 && cs.length > 1 ? ' <span class="chip chip-verde">melhor</span>' : j ? ` <span class="muted">+${((N(c.preco) / mn - 1) * 100).toFixed(0)}%</span>` : ''}${vencida ? ' <span class="chip chip-vermelho">vencida</span>' : ''}</span>`;
     }).join('')}</div><p class="dica">${cs.map(c => `${esc(fcurto(c.fornecedorId))}: MOQ ${N(c.moq) ? fQ(N(c.moq)) : '—'}, ${N(c.prazo) ? fQ(N(c.prazo)) + ' dias' : 'prazo —'}`).join(' · ')}</p>` : '<p class="muted">Sem cotações ainda.</p>'}
     ${ult ? `<p class="dica" style="color:var(--dark)">Última compra: <b class="num">${fU(N(ult.i.preco))}</b> em ${esc(ult.o.num)}${cu ? ` · custo final <b class="num">${fR(cu.un)}</b>/peça` : ''}</p>` : ''}
-    <div class="acoes"><button class="btn blinha btn-pequeno" data-a="novaCot" data-id="${esc(p.id)}">+ Cotação</button><button class="btn blinha btn-pequeno" data-a="rfqAdd" data-id="${esc(p.id)}">Pôr na lista de cotação</button></div>
+    <div class="acoes"><button class="btn blinha btn-pequeno" data-a="novaCot" data-id="${esc(p.id)}">+ Cotação</button><button class="btn blinha btn-pequeno" data-a="ftDoProduto" data-id="${esc(p.id)}">Pôr nos faltantes</button></div>
   </div>`;
 }
 
@@ -420,11 +509,12 @@ function vAjustes() {
 
 /* ---------- Desenhar a tela ---------- */
 
-const TELAS = { painel: vPainel, pedidos: vPedidos, fornecedores: vFornecedores, produtos: vProdutos, financeiro: vFinanceiro, garantia: vGarantia, ajustes: vAjustes };
+const TELAS = { painel: vPainel, faltantes: vFaltantes, pedidos: vPedidos, fornecedores: vFornecedores, produtos: vProdutos, financeiro: vFinanceiro, garantia: vGarantia, ajustes: vAjustes };
 
 function contadores() {
   const set = (id, v, cls) => { const e = $('#' + id); e.textContent = v || ''; e.className = 'nav-contador' + (cls ? ' ' + cls : ''); };
-  if (!carregado) { set('ctPedidos', ''); set('ctGarantias', ''); set('ctAlertas', ''); return; }
+  if (!carregado) { set('ctPedidos', ''); set('ctGarantias', ''); set('ctAlertas', ''); set('ctFaltantes', ''); return; }
+  set('ctFaltantes', FALTAS().filter(x => situ(x) === 'cotar').length);
   set('ctPedidos', S.pedidos.filter(p => p.status !== 'entr').length);
   set('ctGarantias', S.garantias.filter(g => g.status !== 'Encerrada').length, 'alerta');
   set('ctAlertas', alertas().filter(a => a.c === 'r').length, 'alerta');
@@ -437,6 +527,7 @@ function lembrarFoco() {
   let sel = null;
   if (ae.id) sel = '#' + ae.id;
   else if (ae.dataset && ae.dataset.it) sel = `[data-it="${ae.dataset.it}"][data-idx="${ae.dataset.idx}"]`;
+  else if (ae.dataset && ae.dataset.ft) sel = `[data-ft="${ae.dataset.ft}"][data-id="${ae.dataset.id}"]`;
   if (!sel) return null;
   let ini = null, fim = null;
   try { ini = ae.selectionStart; fim = ae.selectionEnd; } catch (e) {}

@@ -378,28 +378,140 @@ function formCotacao(c, produtoId) {
   });
 }
 
-/* ---------- Lista de cotação (pedido de preço ao fornecedor) ---------- */
+/* ---------- Lista de faltantes ---------- */
 
-function rfqAdicionar(prid) {
-  if (!S.fornecedores.length) { toast('Cadastre um fornecedor primeiro'); return; }
+function pedirImagem() {
+  return new Promise(ok => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = () => ok(inp.files[0] || null);
+    inp.click();
+  });
+}
+
+async function fotoNaFalta(id, blob) {
+  try {
+    exigirServidor();
+    toast('Enviando foto…');
+    await salvarFotos([{ id, foto: await reduzirFoto(blob, 320) }]);
+    toast('Foto salva');
+    renderSeguro();
+  } catch (err) { console.error(err); toast('Não consegui salvar a foto: ' + err.message); }
+}
+
+async function fotoDaPecaNova(blob) {
+  try { fotoNova = await reduzirFoto(blob, 320); renderSeguro(); toast('Foto pronta: vai junto com a peça quando clicar em Adicionar'); }
+  catch (err) { toast(err.message); }
+}
+
+const mesmoCodigo = (a, b) => String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase();
+
+async function anotarFalta() {
+  const cod = $('#ftCod').value.trim(), marca = $('#ftMarca').value.trim(), oem = $('#ftOem').value.trim(), q = $('#ftQ').value.trim();
+  const desc = $('#ftDesc').value.trim() || cod;
+  if (!desc) { toast('Escreva a descrição (ou o código) da peça'); $('#ftDesc').focus(); return; }
+  const dup = cod && FALTAS().find(x => situ(x) !== 'ok' && mesmoCodigo(x.cod, cod));
+  if (dup) { toast(`O código ${cod} já está na lista${N(dup.q) ? ' (qtd ' + fQ(N(dup.q)) + ')' : ''}. Mude a quantidade lá.`); $('#ftCod').focus(); return; }
+  const novo = salvar('rfq', { tipo: 'falta', cod, marca, desc, oem, q: q === '' ? '' : N(q), situ: 'cotar', ts: Date.now(), criado: hoje(), pid: UI.fnPid || '', envios: [] });
+  const foto = fotoNova;
+  UI.fn = { cod: '', marca, desc: '', oem: '', q: '' }; UI.fnPid = ''; fotoNova = '';   // a marca fica pra próxima
+  if (UI.fm && !daMarca(novo, UI.fm)) UI.fm = '';
+  if (UI.ff !== 'todos' && UI.ff !== 'abertos' && UI.ff !== 'cotar') UI.ff = 'abertos';
+  render();
+  $('#ftCod').focus();
+  if (foto) {
+    try { exigirServidor(); await salvarFotos([{ id: novo.id, foto }]); renderSeguro(); }
+    catch (err) { console.error(err); toast('A peça foi anotada, mas a foto não subiu: ' + err.message); }
+  }
+}
+
+// Código digitado que já existe em Produtos: traz descrição, código original e foto.
+function completarPeloProduto(cod) {
+  const p = cod ? S.produtos.find(p => mesmoCodigo(p.sku, cod) || mesmoCodigo(p.codForn, cod)) : null;
+  const antes = UI.fnPid;
+  UI.fnPid = p ? p.id : '';
+  if (p) {
+    if (!$('#ftDesc').value.trim()) { $('#ftDesc').value = p.nome || ''; UI.fn.desc = p.nome || ''; }
+    if (!$('#ftOem').value.trim() && p.oem) { $('#ftOem').value = p.oem; UI.fn.oem = p.oem; }
+  }
+  if (antes !== UI.fnPid && !fotoNova) renderSeguro();
+}
+
+function excluirFalta(id) {
+  excluir('rfq', id);
+  if (FOTOS[id] && servidorPronto) salvarFotos([{ id, foto: '' }]).catch(() => {});
+}
+
+function faltaDoProduto(prid) {
   const pr = P(prid); if (!pr) return;
-  const melhor = S.cotacoes.filter(c => c.produtoId === prid).sort((a, b) => N(a.preco) - N(b.preco))[0];
+  const ja = FALTAS().find(x => situ(x) !== 'ok' && (x.pid === prid || (pr.sku && mesmoCodigo(x.cod, pr.sku))));
+  if (ja) { toast('Esta peça já está na lista de faltantes'); return; }
   modal({
-    titulo: 'Pôr na lista de cotação',
-    html: `<p class="inteiro" style="font-size:.86rem"><b>${esc(pr.nome)}</b>${pr.sku ? ' · ' + esc(pr.sku) : ''}</p>` +
-      campos([{ k: 'fornecedorId', l: 'Pedir preço a qual fornecedor?', t: 'select', o: opcoesFornecedores(), r: 1, v: UI.pf || (melhor && melhor.fornecedorId) || '' }, { k: 'q', l: 'Quantidade', t: 'number', h: 'Pode deixar vazio' }], {}) +
-      '<p class="dica inteiro">A lista fica no cartão do fornecedor (🏭 Fornecedores › Pedir cotação), pronta pra virar mensagem.</p>',
+    titulo: 'Pôr nos faltantes',
+    html: `<p class="inteiro" style="font-size:.86rem"><b>${esc(pr.nome)}</b>${pr.sku ? ' · ' + esc(pr.sku) : ''}${pr.oem ? ' · original ' + esc(pr.oem) : ''}</p>` +
+      campos([{ k: 'marca', l: 'Marca' }, { k: 'q', l: 'Quantidade a cotar', t: 'number', h: 'Pode deixar vazio' }], {}) + `<datalist id="listaMarcasP">${marcasFaltas().map(m => `<option value="${esc(m)}">`).join('')}</datalist>`,
     botao: 'Pôr na lista',
     salvar: async fd => {
-      const r = rfqDoc(fd.fornecedorId);
-      if (r.itens.some(x => x.pid === prid)) { toast('Já está na lista deste fornecedor'); return; }
-      r.itens.push({ pid: prid, c: pr.codForn || pr.sku || '', e: pr.nome, o: pr.oem || '', s: pr.serie || '', q: fd.q ? N(fd.q) : '' });
-      salvar('rfq', r);
-      toast('Na lista de cotação de ' + fcurto(fd.fornecedorId) + ' (' + plural(r.itens.length, 'item', 'itens') + ')');
+      salvar('rfq', { tipo: 'falta', cod: pr.sku || '', marca: String(fd.marca || '').trim(), desc: pr.nome || pr.sku, oem: pr.oem || '', q: String(fd.q).trim() === '' ? '' : N(fd.q), situ: 'cotar', ts: Date.now(), criado: hoje(), pid: prid, envios: [] });
+      toast('Na lista de faltantes');
       render();
     }
   });
+  $('#f_marca').setAttribute('list', 'listaMarcasP');
 }
+
+function zoomFalta(id) {
+  const x = S.rfq.find(r => r.id === id); if (!x) return;
+  if (!FOTOS[id]) { pedirImagem().then(f => { if (f) fotoNaFalta(id, f); }); return; }
+  modal({
+    titulo: x.desc || x.cod || 'Foto',
+    html: `<div class="inteiro"><img class="foto-grande" src="${FOTOS[id]}" alt="Foto"></div>`,
+    extra: `<button type="button" class="btn blinha" data-a="ftFotoTrocar" data-id="${esc(id)}">Trocar foto</button><button type="button" class="btn bperigo" data-a="ftFotoTirar" data-id="${esc(id)}">Tirar foto</button>`
+  });
+}
+
+function formPlanilhaCotacao() {
+  const todasAbertas = FALTAS().filter(x => situ(x) !== 'ok').sort((a, b) => (a.ts || 0) - (b.ts || 0));
+  if (!todasAbertas.length) { toast('Anote as peças faltantes primeiro'); return; }
+  const ms = marcasFaltas().filter(m => todasAbertas.some(x => daMarca(x, m)));
+  const semMarca = todasAbertas.some(x => !marcaDe(x));
+  const grupos = fm => { const abertas = todasAbertas.filter(x => daMarca(x, fm)); return { abertas, aCotar: abertas.filter(x => situ(x) === 'cotar') }; };
+  const g0 = grupos(UI.fm);
+  modal({
+    titulo: 'Planilha de cotação',
+    botao: 'Gerar planilha',
+    html: campos([
+      { k: 'fornecedorId', l: 'Para qual fornecedor?', t: 'select', o: [['', 'Nenhum (sem nome do fornecedor)'], ...opcoesFornecedores().slice(1)] },
+      { k: 'marca', l: 'Marca', t: 'select', o: [['', 'Todas as marcas'], ...ms.map(m => [m, m]), ...(semMarca ? [['-', 'Sem marca']] : [])], v: UI.fm },
+      { k: 'quais', l: 'Quais peças', t: 'select', o: [['cotar', `Só as “A cotar” (${g0.aCotar.length})`], ['abertos', `Todas em aberto (${g0.abertas.length})`]], v: g0.aCotar.length ? 'cotar' : 'abertos' }
+    ], {}) +
+      `<label class="check inteiro"><input type="checkbox" name="marcar" checked> Depois de gerar, marcar essas peças como “Cotação pedida”</label>
+      <p class="dica inteiro">A planilha sai em inglês, com foto, código da peça, marca, descrição, código original e quantidade. As colunas amarelas são pro fornecedor preencher: o código dele, preço unitário (US$), MOQ, prazo e observações.</p>`,
+    salvar: async (fd, b) => {
+      const g = grupos(fd.marca), linhas = fd.quais === 'cotar' ? g.aCotar : g.abertas;
+      if (!linhas.length) throw new Error(fd.quais === 'cotar' ? 'Nenhuma peça “A cotar” com essa marca. Escolha “Todas em aberto”.' : 'Nenhuma peça em aberto com essa marca.');
+      b.textContent = 'Montando a planilha…';
+      const f = F(fd.fornecedorId);
+      await baixarPlanilhaCotacao(linhas, f);
+      if (fd.marcar) linhas.forEach(x => {
+        const a = S.rfq.find(r => r.id === x.id); if (!a) return;
+        const envios = (a.envios || []).filter(e => e.f !== fd.fornecedorId);
+        if (fd.fornecedorId) envios.push({ f: fd.fornecedorId, d: hoje() });
+        salvar('rfq', { ...a, situ: a.situ === 'ok' ? 'ok' : 'cotando', envios });
+      });
+      toast(`Planilha com ${plural(linhas.length, 'peça', 'peças')} baixada${f ? ' para ' + (f.apelido || f.nome) : ''}`);
+      render();
+    }
+  });
+  // Trocou a marca: as contagens de “Quais peças” acompanham.
+  $('#f_marca').addEventListener('change', e => {
+    const g = grupos(e.target.value), sel = $('#f_quais');
+    sel.options[0].textContent = `Só as “A cotar” (${g.aCotar.length})`;
+    sel.options[1].textContent = `Todas em aberto (${g.abertas.length})`;
+  });
+}
+
+/* ---------- Lista de cotação antiga (por fornecedor) ---------- */
 
 function rfqJanela(fid) {
   const f = F(fid), r = rfqDoc(fid);
@@ -588,11 +700,19 @@ const A = {
   },
   importar: fid => formImportarPrecos(fid),
   rfqAbrir: id => rfqJanela(id),
-  rfqAdd: id => rfqAdicionar(id),
   rfqDel: id => { const [fid, i] = id.split('|'); const r = rfqDoc(fid); r.itens.splice(+i, 1); salvar('rfq', r); rfqJanela(fid); render(); },
   rfqLimpa: fid => confirmar('Limpar a lista de cotação?', 'As peças saem da lista. Produtos e cotações continuam iguais.', 'Limpar', async () => { salvar('rfq', { ...rfqDoc(fid), itens: [] }); render(); }),
   rfqMsg: fid => rfqMensagem(fid),
   rfqPreco: fid => rfqLancarPrecos(fid),
+  filtroFalta: k => { UI.ff = k; render(); },
+  ftFotoNova: () => { pedirImagem().then(f => { if (f) fotoDaPecaNova(f); }); },
+  ftFoto: id => zoomFalta(id),
+  ftFotoTrocar: id => { fecharModal(); pedirImagem().then(f => { if (f) fotoNaFalta(id, f); }); },
+  ftFotoTirar: id => confirmar('Tirar a foto?', 'A foto desta peça será apagada.', 'Tirar foto', async () => { exigirServidor(); await salvarFotos([{ id, foto: '' }]); render(); }),
+  ftDel: id => { const x = S.rfq.find(r => r.id === id); if (!x) return; confirmar('Apagar da lista?', `<b>${esc(x.desc || x.cod)}</b> sai da lista de faltantes.`, 'Apagar', async () => { excluirFalta(id); render(); }); },
+  ftLimpaOk: () => { const ok = FALTAS().filter(x => situ(x) === 'ok'); confirmar('Limpar os resolvidos?', `${plural(ok.length, 'peça resolvida sai', 'peças resolvidas saem')} da lista. As outras ficam.`, 'Limpar', async () => { ok.forEach(x => excluirFalta(x.id)); if (UI.ff === 'ok') UI.ff = 'abertos'; render(); }); },
+  ftPlanilha: () => formPlanilhaCotacao(),
+  ftDoProduto: id => faltaDoProduto(id),
   novoProd: () => formProduto(null),
   editProd: id => formProduto(P(id)),
   delProd: id => {
@@ -666,13 +786,26 @@ document.addEventListener('change', e => {
     r.itens[+i].q = String(t.value).trim() === '' ? '' : N(t.value);
     salvar('rfq', r); return;
   }
+  if (t.dataset.ft) {
+    const x = S.rfq.find(r => r.id === t.dataset.id); if (!x) return;
+    const k = t.dataset.ft;
+    const v = k === 'q' ? (String(t.value).trim() === '' ? '' : N(t.value)) : String(t.value).trim();
+    if (k === 'desc' && !v) { t.value = x.desc || ''; toast('A descrição não pode ficar vazia'); return; }
+    if (k === 'cod' && v && FALTAS().some(o => o.id !== x.id && situ(o) !== 'ok' && mesmoCodigo(o.cod, v))) toast('Atenção: o código ' + v + ' aparece em outra linha da lista');
+    salvar('rfq', { ...x, [k]: v });
+    if (k === 'situ' || k === 'marca') renderSeguro(); else if (k === 'q') t.value = v === '' ? '' : fQ(v);
+    return;
+  }
+  if (t.id === 'ftCod') { completarPeloProduto(t.value.trim()); return; }
   if (t.id === 'selEtapa') { mudarEtapa(t.dataset.id, t.value); return; }
+  if (t.id === 'filtroMarca') { UI.fm = t.value; render(); return; }
   if (t.id === 'filtroForn') { UI.pf = t.value; UI.pn = 60; render(); }
 });
 
 let timerBusca = null;
 document.addEventListener('input', e => {
-  const campo = { buscaPedidos: 'q', buscaItens: 'iq', buscaProdutos: 'pq' }[e.target.id];
+  if (e.target.form && e.target.form.id === 'formFalta' && e.target.name) { UI.fn[e.target.name] = e.target.value; return; }
+  const campo = { buscaPedidos: 'q', buscaItens: 'iq', buscaProdutos: 'pq', buscaFaltas: 'fq' }[e.target.id];
   if (!campo) return;
   UI[campo] = e.target.value;
   if (campo === 'pq') UI.pn = 60;
@@ -682,6 +815,7 @@ document.addEventListener('input', e => {
 });
 
 document.addEventListener('submit', async e => {
+  if (e.target.id === 'formFalta') { e.preventDefault(); anotarFalta(); return; }
   if (e.target.id !== 'formAjustes') return;
   e.preventDefault();
   const fd = Object.fromEntries(new FormData(e.target));
@@ -692,6 +826,17 @@ document.addEventListener('submit', async e => {
   try { exigirServidor(); await salvarAjustes(a); toast('Ajustes salvos'); b.blur(); render(); }
   catch (err) { toast('Não foi possível salvar: ' + err.message); }
   finally { b.disabled = false; }
+});
+
+document.addEventListener('paste', e => {
+  if (UI.v !== 'faltantes' || !carregado || $('#modal').classList.contains('aberto')) return;
+  const cd = e.clipboardData; if (!cd) return;
+  if ((cd.getData('text/plain') || '').trim()) return;   // texto (até células copiadas do Excel): cola normal
+  const item = [...cd.items].find(i => i.kind === 'file' && /^image\//.test(i.type));
+  const blob = item && item.getAsFile(); if (!blob) return;
+  e.preventDefault();
+  const tr = document.activeElement && document.activeElement.closest && document.activeElement.closest('tr[data-falta]');
+  if (tr) fotoNaFalta(tr.dataset.falta, blob); else fotoDaPecaNova(blob);
 });
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#modal').classList.contains('aberto')) fecharModal(); });

@@ -349,3 +349,80 @@ async function baixarPlanilhaPedido(pid) {
   X.utils.book_append_sheet(wb, X.utils.aoa_to_sheet(resumo), 'Resumo');
   X.writeFile(wb, String(p.num || 'pedido').replace(/[\\/:*?"<>|]+/g, '_') + '.xlsx');
 }
+
+/* ---------- Planilha de cotação (lista de faltantes → fornecedor) ---------- */
+// Sai com as fotos dentro das células. Usa a biblioteca ExcelJS (a xlsx não grava imagem).
+
+const loadExcelJS = () => carregarScript('https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js', () => window.ExcelJS);
+
+function baixarArquivo(blob, nome) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = nome;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
+const tamanhoImagem = src => new Promise(ok => { const i = new Image(); i.onload = () => ok({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => ok(null); i.src = src; });
+
+async function baixarPlanilhaCotacao(linhas, f) {
+  const EJ = await loadExcelJS();
+  const wb = new EJ.Workbook();
+  wb.creator = 'BH Cabines';
+  const ws = wb.addWorksheet('RFQ', { views: [{ state: 'frozen', ySplit: 6 }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
+  // [cabeçalho, largura, coluna do fornecedor?]
+  const COL = [['No.', 5], ['Photo', 13], ['Our part code', 16], ['Brand', 13], ['Description', 36], ['OEM / Original code', 22], ['Qty', 8],
+    ['Your part code', 18, 1], ['Unit price (USD)', 14, 1], ['MOQ', 9, 1], ['Lead time (days)', 12, 1], ['Remarks', 26, 1], ['ref', 4]];
+  ws.columns = COL.map(([, w]) => ({ width: w }));
+  ws.getColumn(COL.length).hidden = true;   // id da linha, pra ler a resposta depois
+  const LARANJA = 'FFEA5B0C', OURO = 'FFB7791F', AMARELO = 'FFFFF4CC', BORDA = { style: 'thin', color: { argb: 'FFD6D3CE' } };
+  const borda = { top: BORDA, left: BORDA, bottom: BORDA, right: BORDA };
+  const ult = String.fromCharCode(64 + COL.length - 1);   // K
+
+  const linhasTopo = [
+    ['REQUEST FOR QUOTATION', { bold: true, size: 16, color: { argb: LARANJA } }],
+    [`From: BH Cabines    ·    Date: ${fD(hoje())}`, { size: 11 }],
+    [`To: ${f ? f.nome + (f.contato ? ' – Attn. ' + f.contato : '') : ''}`, { size: 11, bold: !!f }],
+    ['Please fill in the yellow columns: your part code, unit price (USD, FOB), MOQ, production lead time and remarks. Thank you!', { italic: true, size: 10, color: { argb: 'FF666666' } }]
+  ];
+  linhasTopo.forEach(([txt, font], i) => { ws.mergeCells(`A${i + 1}:${ult}${i + 1}`); const c = ws.getCell(`A${i + 1}`); c.value = txt; c.font = font; });
+  ws.getRow(1).height = 24;
+
+  const cab = ws.getRow(6);
+  COL.forEach(([h, , dele], i) => {
+    const c = cab.getCell(i + 1);
+    c.value = h;
+    c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: dele ? OURO : LARANJA } };
+    c.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    c.border = borda;
+  });
+  cab.height = 30;
+
+  for (let i = 0; i < linhas.length; i++) {
+    const x = linhas[i], r = 7 + i, row = ws.getRow(r);
+    row.values = [i + 1, '', x.cod || '', marcaDe(x), x.desc || '', x.oem || '', N(x.q) || '', '', '', '', '', '', x.id];
+    const src = FOTOS[x.id] || (x.pid && FOTOS[x.pid]) || '';
+    const ext = (src.match(/^data:image\/(jpeg|png);base64,/) || [])[1];
+    row.height = ext ? 62 : 22;
+    COL.forEach(([, , dele], j) => {
+      const c = row.getCell(j + 1);
+      c.border = borda;
+      c.alignment = { vertical: 'middle', wrapText: true, horizontal: j === 0 || j === 6 ? 'center' : 'left' };
+      if (dele) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AMARELO } };
+    });
+    row.getCell(7).numFmt = '#,##0';
+    row.getCell(9).numFmt = '#,##0.00##';
+    if (ext) {
+      // Cabe num quadro de 74 px, centralizado na célula da foto (coluna B ≈ 96 px × linha 62 pt ≈ 83 px).
+      const d = (await tamanhoImagem(src)) || { w: 74, h: 74 };
+      const k = Math.min(74 / d.w, 74 / d.h), w = Math.round(d.w * k), h = Math.round(d.h * k);
+      const img = wb.addImage({ base64: src, extension: ext });
+      ws.addImage(img, { tl: { col: 1 + (96 - w) / 2 / 96, row: r - 1 + (83 - h) / 2 / 83 }, ext: { width: w, height: h }, editAs: 'oneCell' });
+    }
+  }
+  const nome = ['Cotacao', f ? (f.apelido || f.nome) : 'faltantes', hoje()].join('_').replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx';
+  const buf = await wb.xlsx.writeBuffer();
+  baixarArquivo(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nome);
+  return nome;
+}
