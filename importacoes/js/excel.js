@@ -372,7 +372,7 @@ const SENHA_PLANILHA = 'BHCabines';
 const TITULO_MARCA = m => m === 'Diversos' ? 'OTHER BRANDS (VARIOUS)' : MARCA_EN[m].toUpperCase() + ' PARTS';
 
 // Planilha genérica: serve pra mandar a vários fornecedores (não leva o nome de nenhum).
-async function baixarPlanilhaCotacao(linhas, marcasNoNome) {
+async function baixarPlanilhaCotacao(linhas, marcasNoNome, num) {
   const EJ = await loadExcelJS();
   const wb = new EJ.Workbook();
   wb.creator = 'BH Cabines';
@@ -386,13 +386,33 @@ async function baixarPlanilhaCotacao(linhas, marcasNoNome) {
   const borda = { top: BORDA, left: BORDA, bottom: BORDA, right: BORDA };
   const ult = String.fromCharCode(64 + COL.length - 1);   // K
 
-  const linhasTopo = [
-    ['REQUEST FOR QUOTATION', { bold: true, size: 16, color: { argb: LARANJA } }],
-    [`From: BH Cabines    ·    Date: ${fD(hoje())}`, { size: 11 }],
-    null,
-    ['Please fill in the yellow columns: your part code, unit price (USD, FOB), production lead time and remarks. Please check "Our notes": it tells the exact version we need. The other cells are locked. Thank you!', { italic: true, size: 10, color: { argb: 'FF666666' } }]
-  ];
-  linhasTopo.forEach((l, i) => { if (!l) return; const [txt, font] = l; ws.mergeCells(`A${i + 1}:${ult}${i + 1}`); const c = ws.getCell(`A${i + 1}`); c.value = txt; c.font = font; });
+  // Cabeçalho: título + número da cotação; quem é o fornecedor ele mesmo preenche (a planilha é genérica).
+  ws.mergeCells('A1:G1');
+  Object.assign(ws.getCell('A1'), { value: 'REQUEST FOR QUOTATION' }).font = { bold: true, size: 16, color: { argb: LARANJA } };
+  ws.mergeCells(`H1:${ult}1`);
+  const cNum = ws.getCell('H1');
+  cNum.value = 'Quotation No.: ' + rfqNum(num);
+  cNum.font = { bold: true, size: 14, color: { argb: LARANJA } };
+  cNum.alignment = { horizontal: 'right', vertical: 'middle' };
+  ws.mergeCells(`A2:${ult}2`);
+  Object.assign(ws.getCell('A2'), { value: `From: BH Cabines    ·    Date: ${fD(hoje())}` }).font = { size: 11 };
+  [['Your company name:', 3], ['Salesperson name:', 4]].forEach(([rot, r]) => {
+    ws.mergeCells(`A${r}:C${r}`);
+    const l = ws.getCell('A' + r);
+    l.value = rot; l.font = { bold: true, size: 11 }; l.alignment = { horizontal: 'right', vertical: 'middle' };
+    ws.mergeCells(`D${r}:H${r}`);
+    ['D', 'E', 'F', 'G', 'H'].forEach(c => {
+      const v = ws.getCell(c + r);
+      v.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AMARELO } };
+      v.border = borda; v.protection = { locked: false };
+      v.alignment = { horizontal: 'center', vertical: 'middle' }; v.font = { bold: true, size: 12 };
+    });
+    ws.getRow(r).height = 22;
+  });
+  ws.mergeCells(`A5:${ult}5`);
+  Object.assign(ws.getCell('A5'), { value: 'Please write your company name and salesperson name above, then fill in the yellow columns: your part code, unit price (USD, FOB), production lead time and remarks. Please check "Our notes": it tells the exact version we need. The other cells are locked. Thank you!' }).font = { italic: true, size: 10, color: { argb: 'FF666666' } };
+  ws.getCell('A5').alignment = { wrapText: true, vertical: 'middle' };
+  ws.getRow(5).height = 30;
   ws.getRow(1).height = 24;
 
   const cab = ws.getRow(6);
@@ -450,7 +470,7 @@ async function baixarPlanilhaCotacao(linhas, marcasNoNome) {
   }
   // Trava a folha: o fornecedor só escreve nas colunas amarelas (pode alargar coluna/linha pra ler).
   await ws.protect(SENHA_PLANILHA, { selectLockedCells: true, selectUnlockedCells: true, formatColumns: true, formatRows: true, spinCount: 1000 });
-  const nome = ['Cotacao', 'BH_Cabines', ...(marcasNoNome ? [marcasNoNome.join('-')] : []), hoje()].join('_').replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx';
+  const nome = ['Cotacao', 'BH_Cabines', rfqNum(num), ...(marcasNoNome ? [marcasNoNome.join('-')] : []), hoje()].join('_').replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx';
   const buf = await wb.xlsx.writeBuffer();
   baixarArquivo(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nome);
   return nome;

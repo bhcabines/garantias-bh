@@ -76,6 +76,7 @@ let versaoLocal = '';
 let servidorPronto = false;
 let carregado = false;             // já tem dados (do servidor ou da cópia do aparelho)
 let fotosProntas = false;          // já buscou as fotos no servidor
+let aoFecharModal = null;          // chamado uma vez quando a janela (modal) fecha
 let semAcesso = false;
 let falhaInicial = '';             // servidor não respondeu na abertura (e não há cópia no aparelho)
 

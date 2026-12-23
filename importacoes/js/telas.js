@@ -177,7 +177,7 @@ function linhaFalta(x) {
     <td data-l="Código original"><input class="tbl-input cod" data-ft="oem" data-id="${id}" value="${esc(x.oem || '')}" aria-label="Código original"></td>
     <td data-l="Obs. p/ fornecedor" class="col-obs"><input class="tbl-input txt" data-ft="obs" data-id="${id}" value="${esc(x.obs || '')}" placeholder="—" aria-label="Observação para o fornecedor"></td>
     <td data-l="Qtd" class="tr"><input class="tbl-input curto" data-ft="q" data-id="${id}" value="${x.q === '' || x.q == null ? '' : esc(fQ(N(x.q)))}" inputmode="decimal" aria-label="Quantidade a cotar"></td>
-    <td data-l="Situação"><select class="sel-situ s-${s}" data-ft="situ" data-id="${id}" aria-label="Situação">${SITU.map(([k, l]) => `<option value="${k}" ${k === s ? 'selected' : ''}>${l}</option>`).join('')}</select>${env ? `<span class="td-sub">enviada a ${env}</span>` : ''}</td>
+    <td data-l="Situação"><select class="sel-situ s-${s}" data-ft="situ" data-id="${id}" aria-label="Situação">${SITU.map(([k, l]) => `<option value="${k}" ${k === s ? 'selected' : ''}>${l}</option>`).join('')}</select>${env || x.rfq ? `<span class="td-sub">${x.rfq ? `<a href="#cotacoes" class="link-rfq">${rfqNum(x.rfq)}</a>${env ? ' · ' : ''}` : ''}${env ? 'enviada a ' + env : ''}</span>` : ''}</td>
     <td><button class="icon-btn" data-a="ftDel" data-id="${id}" title="Apagar da lista" aria-label="Apagar da lista">✕</button></td>
   </tr>`;
 }
@@ -590,5 +590,6 @@ function route() {
   const h = location.hash.slice(1);
   UI.v = TELAS[h] ? h : 'painel';
   if (UI.v !== 'pedidos') UI.ped = null;
+  if (UI.v !== 'cotacoes') UI.cot = null;
   render();
 }

@@ -1,0 +1,296 @@
+/* ---------- Cotações: número da cotação, respostas dos fornecedores e comparação de preços ----------
+   Tudo fica na coleção rfq (a mesma da pré-cotação), sem mexer no servidor:
+     tipo 'cot'  → uma planilha gerada na pré-cotação:
+                   { num, criado, ts, marcas, itens:[{id, cod, marca, oem, obs, desc, q, pid}], escolha:{itemId: fornecedorId} }
+     tipo 'resp' → a planilha que um fornecedor devolveu preenchida:
+                   { cot, f, empresa, vendedor, arquivo, recebido, ts, itens:{itemId:{cf, p, pz, obs}} }
+   O id de cada item é o id da linha da pré-cotação (vai escondido na coluna "ref" da planilha). */
+
+const COTS = () => S.rfq.filter(x => x.tipo === 'cot').sort((a, b) => (b.num || 0) - (a.num || 0));
+const RESPS = cid => S.rfq.filter(x => x.tipo === 'resp' && x.cot === cid);
+const rfqNum = n => 'BHC-' + String(N(n)).padStart(4, '0');   // número da cotação: BHC-0001, BHC-0002…
+const proxNumCotacao = () => COTS().reduce((m, c) => Math.max(m, N(c.num)), 0) + 1;
+const fPreco = p => 'US$ ' + N(p).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+
+function novaCotacao(linhas, marcas) {
+  return salvar('rfq', {
+    tipo: 'cot', num: proxNumCotacao(), criado: hoje(), ts: Date.now(), marcas: marcas || [], escolha: {},
+    itens: linhas.map(x => ({ id: x.id, cod: x.cod || '', marca: marcaDe(x), oem: x.oem || '', obs: x.obs || '', desc: x.desc || '', q: x.q, pid: x.pid || '' }))
+  });
+}
+
+/* ---------- Nome da empresa → fornecedor cadastrado (sem criar duplicado) ---------- */
+
+// Tira acento, pontuação, espaços e a forma jurídica (Co., Ltd., Inc.…): "Danyang Auto-Parts Co.,Ltd" e "DANYANG AUTOPARTS" dão a mesma chave.
+const LEGAIS = new Set(['co', 'ltd', 'limited', 'company', 'inc', 'incorporated', 'corp', 'corporation', 'llc', 'plc', 'gmbh', 'sa', 'ltda', 'eireli', 'me', 'epp', 'the']);
+function chaveEmpresa(s) {
+  return String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/&/g, ' and ').replace(/[^a-z0-9\u3400-\u9fff]+/g, ' ').trim()
+    .split(' ').filter(t => t && !LEGAIS.has(t)).join('');
+}
+const chavesForn = f => [f.nome, f.apelido, ...(f.aliases || [])].map(chaveEmpresa).filter(Boolean);
+function distancia(a, b) {
+  let ant = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const at = [i];
+    for (let j = 1; j <= b.length; j++) at[j] = Math.min(ant[j] + 1, at[j - 1] + 1, ant[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    ant = at;
+  }
+  return ant[b.length];
+}
+function parecido(a, b) {   // 0 a 1
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (Math.min(a.length, b.length) >= 4 && (a.includes(b) || b.includes(a))) return 0.9;
+  return 1 - distancia(a, b) / Math.max(a.length, b.length);
+}
+function acharFornecedor(nome) {
+  const k = chaveEmpresa(nome);
+  if (!k) return { exato: null, parecidos: [] };
+  const exato = S.fornecedores.find(f => chavesForn(f).includes(k)) || null;
+  const parecidos = S.fornecedores.map(f => ({ f, s: Math.max(0, ...chavesForn(f).map(c => parecido(k, c))) }))
+    .filter(x => x.s >= 0.6).sort((a, b) => b.s - a.s);
+  return { exato, parecidos };
+}
+const limparNome = s => String(s || '').replace(/\s+/g, ' ').trim();
+
+// Pergunta de qual fornecedor é a planilha. Devolve o id (ou null se cancelar).
+function escolherFornecedor(empresa, vendedor, rotulo) {
+  return new Promise(resolve => {
+    let escolhido = null, avisou = '';
+    const nome = limparNome(empresa);
+    const sug = acharFornecedor(nome).parecidos.slice(0, 3);
+    const outros = S.fornecedores.filter(f => !sug.some(s => s.f.id === f.id)).sort((a, b) => String(a.apelido || a.nome).localeCompare(String(b.apelido || b.nome), 'pt-BR'));
+    modal({
+      titulo: 'De qual fornecedor é essa planilha?',
+      html: `<p class="inteiro" style="font-size:.88rem;line-height:1.5">Planilha <b>${esc(rotulo)}</b> preenchida com a empresa <b>${esc(nome || '(em branco)')}</b>${vendedor ? ' · vendedor <b>' + esc(limparNome(vendedor)) + '</b>' : ''}.<br>${nome ? 'Esse nome não está no cadastro de fornecedores.' : 'O fornecedor não escreveu o nome da empresa.'}</p>
+        <div class="inteiro opcoes-forn">
+          ${sug.map((s, i) => `<label class="check"><input type="radio" name="qual" value="${esc(s.f.id)}" ${i === 0 ? 'checked' : ''}> É o <b>${esc(s.f.apelido || s.f.nome)}</b> <span class="filtro-n">${esc(s.f.nome || '')}</span></label>`).join('')}
+          ${outros.length ? `<label class="check"><input type="radio" name="qual" value="_outro"> Outro já cadastrado: <select name="outro" id="f_outro"><option value="">escolha…</option>${outros.map(f => `<option value="${esc(f.id)}">${esc(f.apelido || f.nome)}${f.apelido && f.nome ? ' — ' + esc(f.nome) : ''}</option>`).join('')}</select></label>` : ''}
+          <label class="check"><input type="radio" name="qual" value="_novo" ${sug.length ? '' : 'checked'}> Cadastrar fornecedor novo</label>
+        </div>
+        <div class="inteiro novo-forn" id="novoForn">${campos([
+          { k: 'nome', l: 'Empresa', v: nome }, { k: 'apelido', l: 'Apelido (interno)', h: 'Como vocês chamam esse fornecedor aqui' },
+          { k: 'contato', l: 'Vendedor / contato', v: limparNome(vendedor) }, { k: 'pais', l: 'País', v: 'China' }
+        ], {})}</div>`,
+      botao: 'Confirmar',
+      semFoco: true,
+      salvar: async fd => {
+        if (fd.qual === '_outro') { if (!fd.outro) throw new Error('Escolha o fornecedor na lista'); escolhido = fd.outro; return; }
+        if (fd.qual !== '_novo') { if (!F(fd.qual)) throw new Error('Escolha uma opção'); escolhido = fd.qual; return; }
+        const n = limparNome(fd.nome), ap = limparNome(fd.apelido);
+        if (!n) throw new Error('Escreva o nome da empresa');
+        if (!ap) throw new Error('Escreva o apelido (como vocês chamam esse fornecedor)');
+        const kn = chaveEmpresa(n), ka = chaveEmpresa(ap);
+        const igual = S.fornecedores.find(f => chavesForn(f).some(c => c === kn || c === ka));
+        if (igual) throw new Error(`Esse fornecedor já está cadastrado: ${igual.apelido || igual.nome}. Escolha ele em vez de cadastrar de novo.`);
+        const quase = S.fornecedores.map(f => ({ f, s: Math.max(0, ...chavesForn(f).map(c => Math.max(parecido(kn, c), parecido(ka, c)))) })).filter(x => x.s >= 0.85).sort((a, b) => b.s - a.s)[0];
+        if (quase && avisou !== kn + '|' + ka) {
+          avisou = kn + '|' + ka;
+          throw new Error(`Parece com ${quase.f.apelido || quase.f.nome} (${quase.f.nome}), que já está cadastrado. Se for mesmo outra empresa, clique em Confirmar de novo.`);
+        }
+        escolhido = salvar('fornecedores', { nome: n, apelido: ap, contato: limparNome(fd.contato), pais: limparNome(fd.pais) || 'China', aliases: [] }).id;
+      }
+    });
+    aoFecharModal = () => resolve(escolhido);
+    const form = $('#mform');
+    const mostrar = () => { const q = form.querySelector('[name="qual"]:checked'); $('#novoForn').hidden = !q || q.value !== '_novo'; };
+    form.addEventListener('change', e => {
+      if (e.target.name === 'outro' && e.target.value) form.querySelector('[name="qual"][value="_outro"]').checked = true;
+      mostrar();
+    });
+    mostrar();
+  });
+}
+
+// Guarda o nome que o fornecedor escreveu, pra reconhecer sozinho da próxima vez.
+function lembrarEmpresa(fid, empresa, vendedor) {
+  const f = F(fid); if (!f) return;
+  const nome = limparNome(empresa), novo = { ...f };
+  let mudou = false;
+  if (nome && !chavesForn(f).includes(chaveEmpresa(nome))) { novo.aliases = [...(f.aliases || []), nome]; mudou = true; }
+  if (!f.contato && limparNome(vendedor)) { novo.contato = limparNome(vendedor); mudou = true; }
+  if (mudou) salvar('fornecedores', novo);
+}
+
+/* ---------- Ler a planilha devolvida ---------- */
+
+async function lerRespostaCotacao(file) {
+  const X = await loadXLSX();
+  const wb = X.read(await file.arrayBuffer(), { type: 'array' });
+  const ws = wb.Sheets[wb.SheetNames[0]];
+  const aoa = X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+  const txt = v => limparNome(v);
+  const depois = (row, j) => { for (let k = j + 1; k < row.length; k++) if (txt(row[k])) return txt(row[k]); return ''; };
+  let num = 0, empresa = '', vendedor = '', h = -1;
+  for (let r = 0; r < Math.min(aoa.length, 12); r++) {
+    const row = aoa[r] || [];
+    row.forEach((c, j) => {
+      const t = txt(c);
+      const m = t.match(/BHC[-\s]*0*(\d+)/i); if (m && !num) num = +m[1];
+      if (/^(your\s+)?company(\s+name)?\s*:?$/i.test(t)) empresa = depois(row, j);
+      if (/^sales\s*person(\s+name)?\s*:?$/i.test(t)) vendedor = depois(row, j);
+    });
+    if (h < 0 && row.some(c => /^our part code$/i.test(txt(c))) && row.some(c => /^unit price/i.test(txt(c)))) h = r;   // cabeçalho da tabela (não a frase de instrução)
+  }
+  if (h < 0) throw new Error('não achei o cabeçalho da tabela (Our part code / Unit price)');
+  const cab = aoa[h].map(txt), col = re => cab.findIndex(c => re.test(c));
+  const cRef = col(/^ref$/i), cCod = col(/^our part code$/i), cCf = col(/^your part code$/i), cP = col(/^unit price/i), cPz = col(/^lead time/i), cObs = col(/^remarks/i);
+  const linhas = [];
+  for (let r = h + 1; r < aoa.length; r++) {
+    const row = aoa[r] || [], v = c => (c >= 0 ? row[c] : '');
+    const ref = txt(v(cRef)), cod = txt(v(cCod));
+    if (!ref && !cod) continue;   // faixa de marca ou linha vazia
+    if (typeof v(0) !== 'number' && !/^\d+$/.test(txt(v(0))) && !ref) continue;   // só linhas de peça (No. 1, 2, 3…)
+    const pv = v(cP), p = typeof pv === 'number' ? pv : N(pv);
+    linhas.push({ ref, cod, cf: txt(v(cCf)), p: p > 0 ? p : 0, pz: txt(v(cPz)), obs: txt(v(cObs)) });
+  }
+  return { num, empresa: limparNome(empresa), vendedor: limparNome(vendedor), linhas };
+}
+
+async function subirRespostas(files) {
+  const lista = [...files].filter(f => /\.xlsx?$/i.test(f.name));
+  if (!lista.length) { toast('Escolha a planilha (.xlsx) que o fornecedor devolveu'); return; }
+  for (const file of lista) {
+    try {
+      const r = await lerRespostaCotacao(file);
+      if (!r.num) throw new Error('não achei o número da cotação (BHC-…). Ela foi gerada aqui pelo sistema?');
+      const cot = COTS().find(c => N(c.num) === r.num);
+      if (!cot) throw new Error(`a cotação ${rfqNum(r.num)} não existe aqui (pode ter sido apagada)`);
+      const itens = {};
+      r.linhas.forEach(l => {
+        const it = cot.itens.find(i => i.id === l.ref) || (l.cod && cot.itens.find(i => mesmoCodigo(i.cod, l.cod)));
+        if (it && (l.p > 0 || l.cf || l.pz || l.obs)) itens[it.id] = { cf: l.cf, p: l.p, pz: l.pz, obs: l.obs };
+      });
+      const nPrecos = Object.values(itens).filter(i => i.p > 0).length;
+      if (!nPrecos) throw new Error('nenhum preço preenchido na coluna “Unit price”');
+      const achou = acharFornecedor(r.empresa).exato;
+      const fid = achou ? achou.id : await escolherFornecedor(r.empresa, r.vendedor, rfqNum(r.num) + ' · ' + file.name);
+      if (!fid) { toast(file.name + ': não foi lida (cancelado)'); continue; }
+      lembrarEmpresa(fid, r.empresa, r.vendedor);
+      const ant = RESPS(cot.id).find(x => x.f === fid);
+      salvar('rfq', { ...(ant ? { id: ant.id } : {}), tipo: 'resp', cot: cot.id, f: fid, empresa: r.empresa, vendedor: r.vendedor, arquivo: file.name, recebido: hoje(), ts: Date.now(), itens });
+      UI.cot = cot.id;
+      toast(`${fcurto(fid)}: ${plural(nPrecos, 'preço lido', 'preços lidos')} na ${rfqNum(r.num)}${ant ? ' (trocou a planilha anterior dele)' : ''}`);
+    } catch (e) { console.error(e); toast(file.name + ': ' + e.message); }
+    render();
+  }
+}
+
+/* ---------- Comparação ---------- */
+
+function compararCotacao(cot) {
+  const resps = RESPS(cot.id).sort((a, b) => fcurto(a.f).localeCompare(fcurto(b.f), 'pt-BR'));
+  const linhas = cot.itens.map(it => {
+    const ofertas = resps.map(r => { const o = r.itens && r.itens[it.id]; return o && N(o.p) > 0 ? { f: r.f, p: N(o.p), pz: o.pz || '', cf: o.cf || '', obs: o.obs || '' } : null; }).filter(Boolean);
+    const min = ofertas.length ? Math.min(...ofertas.map(o => o.p)) : 0;
+    const baratos = ofertas.filter(o => o.p === min).map(o => o.f);
+    const marcado = cot.escolha && cot.escolha[it.id];
+    const ganhador = ofertas.some(o => o.f === marcado) ? marcado : (baratos[0] || '');
+    const oferta = ofertas.find(o => o.f === ganhador);
+    return { it, ofertas, min, baratos, ganhador, manual: !!ganhador && !baratos.includes(ganhador), total: oferta ? oferta.p * N(it.q) : 0 };
+  });
+  const porForn = {};
+  linhas.forEach(l => { if (!l.ganhador) return; const g = porForn[l.ganhador] || (porForn[l.ganhador] = { n: 0, total: 0 }); g.n++; g.total += l.total; });
+  return { resps, linhas, porForn, total: linhas.reduce((s, l) => s + l.total, 0), semPreco: linhas.filter(l => !l.ofertas.length).length };
+}
+
+/* ---------- Telas ---------- */
+
+function vCotacoes() {
+  const cot = UI.cot && S.rfq.find(x => x.id === UI.cot && x.tipo === 'cot');
+  if (cot) return vCotacao(cot);
+  const cots = COTS();
+  return `${topo('Cotações', 'Cada planilha gerada na Pré-cotação ganha um número (BHC-0001, BHC-0002…). Quando o fornecedor devolver preenchida, suba aqui: o sistema acha a cotação pelo número e compara os preços.', '<button class="btn bo" data-a="cotSubir">⬆ Subir planilhas dos fornecedores</button>')}
+  <div class="zona-planilhas" id="zonaPlanilhas" data-a="cotSubir"><b>Arraste aqui as planilhas devolvidas pelos fornecedores</b><span>pode ser várias de uma vez · ou clique pra escolher</span></div>
+  <div class="card">
+    ${cots.length ? `<div class="table-wrap"><table class="fichas"><thead><tr><th>Cotação</th><th>Gerada em</th><th>Marcas</th><th class="tr">Peças</th><th>Respostas</th><th class="tr">Melhor total</th></tr></thead><tbody>${cots.map(c => {
+      const cmp = compararCotacao(c);
+      return `<tr class="clicavel" data-a="cotAbrir" data-id="${esc(c.id)}"><td data-l="Cotação"><b>${rfqNum(c.num)}</b></td><td data-l="Gerada em">${fD(c.criado)}</td><td data-l="Marcas">${esc((c.marcas || []).join(', ') || '—')}</td><td data-l="Peças" class="tr">${c.itens.length}</td><td data-l="Respostas">${cmp.resps.length ? cmp.resps.map(r => `<span class="chip">${esc(fcurto(r.f))}</span>`).join(' ') : '<span class="td-sub">nenhuma ainda</span>'}</td><td data-l="Melhor total" class="tr">${cmp.total ? fU(cmp.total) : '—'}</td></tr>`;
+    }).join('')}</tbody></table></div>`
+    : '<div class="vazio">Nenhuma cotação ainda. Gere a planilha na <a href="#precotacao">Pré-cotação</a>: ela já sai com o número da cotação.</div>'}
+  </div>`;
+}
+
+function vCotacao(cot) {
+  const cmp = compararCotacao(cot), { resps, linhas } = cmp;
+  const cabForn = resps.map(r => `<th class="tc">${esc(fcurto(r.f))}</th>`).join('');
+  const celula = (l, r) => {
+    const o = l.ofertas.find(x => x.f === r.f);
+    if (!o) return `<td data-l="${esc(fcurto(r.f))}" class="tc preco-vazio">—</td>`;
+    const barato = l.baratos.includes(r.f), ganha = l.ganhador === r.f;
+    return `<td data-l="${esc(fcurto(r.f))}" class="tc preco${barato ? ' barato' : ''}${ganha ? ' ganha' : ''}" data-a="cotEscolher" data-id="${esc(cot.id)}|${esc(l.it.id)}|${esc(r.f)}" title="${ganha ? 'Ganhador desta peça' : 'Clique pra escolher este fornecedor pra esta peça'}">
+      <b>${fPreco(o.p)}</b>${barato ? ' <span class="selo">mais barato</span>' : ''}<small>${[o.cf && 'cód. ' + esc(o.cf), o.pz && esc(o.pz) + ' dias', o.obs && esc(o.obs)].filter(Boolean).join(' · ')}</small></td>`;
+  };
+  const resumo = Object.entries(cmp.porForn).sort((a, b) => b[1].total - a[1].total);
+  return `${topo('Cotação ' + rfqNum(cot.num), `Gerada em ${fD(cot.criado)} · ${plural(cot.itens.length, 'peça', 'peças')}${(cot.marcas || []).length ? ' · ' + esc(cot.marcas.join(', ')) : ''}`,
+    `<button class="btn blinha" data-a="cotVoltar">← Todas as cotações</button><button class="btn bo" data-a="cotSubir">⬆ Subir planilhas</button>`)}
+  <div class="card">
+    <h3 class="card-title">Respostas dos fornecedores (${resps.length})</h3>
+    ${resps.length ? `<div class="respostas">${resps.map(r => `<div class="resposta"><b>${esc(fcurto(r.f))}</b><span>${esc(r.empresa || F(r.f) && F(r.f).nome || '')}${r.vendedor ? ' · ' + esc(r.vendedor) : ''}</span><small>${esc(r.arquivo || '')} · recebida ${fD(r.recebido)} · ${plural(Object.values(r.itens || {}).filter(i => N(i.p) > 0).length, 'preço', 'preços')}</small><button class="icon-btn" data-a="cotDelResp" data-id="${esc(r.id)}" title="Tirar esta resposta" aria-label="Tirar esta resposta">✕</button></div>`).join('')}</div>`
+      : '<div class="vazio">Nenhuma resposta ainda. Suba aqui as planilhas que os fornecedores devolverem preenchidas.</div>'}
+  </div>
+  ${resps.length ? `<div class="card">
+    <div class="btn-row-h" style="justify-content:space-between;margin-bottom:10px"><h3 class="card-title" style="margin:0">Comparação de preços</h3><span class="dica">Verde = mais barato. Clique num preço pra escolher outro fornecedor naquela peça.</span></div>
+    <div class="table-wrap"><table class="fichas comparar"><thead><tr><th>Foto</th><th>Nosso código</th><th>Marca</th><th>Descrição</th><th>Obs.</th><th class="tr">Qtd</th>${cabForn}<th>Ganhador</th><th class="tr">Total</th></tr></thead><tbody>
+    ${linhas.map(l => { const src = fotoDaFalta(l.it); return `<tr>
+      <td data-l="Foto">${src ? `<img class="foto" src="${src}" alt="Foto" loading="lazy">` : '<span class="foto-vazia sem">—</span>'}</td>
+      <td data-l="Nosso código"><b>${esc(l.it.cod || '—')}</b></td>
+      <td data-l="Marca">${esc(l.it.marca || '')}</td>
+      <td data-l="Descrição">${esc(l.it.desc || '')}</td>
+      <td data-l="Obs.">${l.it.obs ? `<span class="obs-forn">${esc(l.it.obs)}</span>` : ''}</td>
+      <td data-l="Qtd" class="tr">${N(l.it.q) ? fQ(N(l.it.q)) : '—'}</td>
+      ${resps.map(r => celula(l, r)).join('')}
+      <td data-l="Ganhador">${l.ganhador ? `<b class="ganhador">${esc(fcurto(l.ganhador))}</b>${l.manual ? `<small class="td-sub">escolhido à mão · <button type="button" class="link-btn em-linha" data-a="cotAuto" data-id="${esc(cot.id)}|${esc(l.it.id)}">voltar pro mais barato</button></small>` : (l.baratos.length > 1 ? '<small class="td-sub">empate no preço</small>' : '')}` : '<span class="td-sub">sem preço</span>'}</td>
+      <td data-l="Total" class="tr">${l.total ? fU(l.total) : '—'}</td></tr>`; }).join('')}
+    </tbody></table></div>
+  </div>
+  <div class="card">
+    <h3 class="card-title">Resumo por fornecedor ganhador</h3>
+    <div class="tiles">${resumo.map(([fid, g]) => `<div class="tile"><span class="tile-rotulo">${esc(fcurto(fid))}</span><span class="tile-valor">${fU(g.total)}</span><span class="tile-sub">${plural(g.n, 'peça ganha', 'peças ganhas')}</span></div>`).join('')}
+      <div class="tile bom"><span class="tile-rotulo">Total da cotação</span><span class="tile-valor">${fU(cmp.total)}</span><span class="tile-sub">${cmp.semPreco ? plural(cmp.semPreco, 'peça ficou sem preço', 'peças ficaram sem preço') : 'todas as peças com preço'}</span></div></div>
+  </div>` : ''}
+  <div class="btn-row-h" style="justify-content:flex-end"><button class="btn bperigo" data-a="cotDel" data-id="${esc(cot.id)}">Excluir esta cotação</button></div>`;
+}
+
+TELAS.cotacoes = vCotacoes;
+
+/* ---------- Ações ---------- */
+
+function pedirPlanilhas() {
+  const inp = document.createElement('input');
+  inp.type = 'file'; inp.multiple = true;
+  inp.accept = '.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel';
+  inp.onchange = () => { if (inp.files.length) subirRespostas(inp.files); };
+  inp.click();
+}
+
+const A_COT = {
+  cotSubir: () => pedirPlanilhas(),
+  cotAbrir: id => { UI.cot = id; render(); window.scrollTo(0, 0); },
+  cotVoltar: () => { UI.cot = null; render(); },
+  cotEscolher: v => {
+    const [cid, iid, fid] = v.split('|'), c = S.rfq.find(x => x.id === cid); if (!c) return;
+    const l = compararCotacao(c).linhas.find(x => x.it.id === iid); if (!l) return;
+    const escolha = { ...(c.escolha || {}) };
+    if (l.baratos.length === 1 && l.baratos[0] === fid) delete escolha[iid]; else escolha[iid] = fid;
+    salvar('rfq', { ...c, escolha }); render();
+  },
+  cotAuto: v => { const [cid, iid] = v.split('|'), c = S.rfq.find(x => x.id === cid); if (!c) return; const escolha = { ...(c.escolha || {}) }; delete escolha[iid]; salvar('rfq', { ...c, escolha }); render(); },
+  cotDelResp: id => { const r = S.rfq.find(x => x.id === id); if (!r) return; confirmar('Tirar esta resposta?', `Os preços de <b>${esc(fcurto(r.f))}</b> saem desta cotação. Dá pra subir a planilha de novo depois.`, 'Tirar', async () => { excluir('rfq', id); render(); }); },
+  cotDel: id => {
+    const c = S.rfq.find(x => x.id === id); if (!c) return;
+    confirmar('Excluir a cotação ' + rfqNum(c.num) + '?', 'A cotação e as respostas dos fornecedores serão apagadas. As peças continuam na pré-cotação.', 'Excluir', async () => {
+      RESPS(id).forEach(r => excluir('rfq', r.id)); excluir('rfq', id); UI.cot = null; render();
+    });
+  }
+};
+
+// Arrastar planilhas pra área da tela de Cotações.
+document.addEventListener('dragover', e => { const z = e.target.closest && e.target.closest('#zonaPlanilhas'); if (z) { e.preventDefault(); z.classList.add('sobre'); } });
+document.addEventListener('dragleave', e => { const z = e.target.closest && e.target.closest('#zonaPlanilhas'); if (z) z.classList.remove('sobre'); });
+document.addEventListener('drop', e => {
+  const z = e.target.closest && e.target.closest('#zonaPlanilhas'); if (!z) return;
+  e.preventDefault(); z.classList.remove('sobre');
+  if (e.dataTransfer && e.dataTransfer.files.length) subirRespostas(e.dataTransfer.files);
+});

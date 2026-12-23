@@ -37,7 +37,10 @@ function modal(o) {
   };
   if (!o.semFoco) setTimeout(() => { const el = m.querySelector('.mb input:not([type=file]):not([type=checkbox]), .mb select, .mb textarea'); if (el) el.focus(); }, 30);
 }
-function fecharModal() { const m = $('#modal'); m.classList.remove('aberto'); m.setAttribute('aria-hidden', 'true'); m.innerHTML = ''; }
+function fecharModal() {
+  const m = $('#modal'); m.classList.remove('aberto'); m.setAttribute('aria-hidden', 'true'); m.innerHTML = '';
+  if (aoFecharModal) { const fn = aoFecharModal; aoFecharModal = null; fn(); }
+}
 function confirmar(titulo, texto, botao, fn) {
   modal({ titulo, html: `<p class="inteiro" style="font-size:.88rem;line-height:1.5">${texto}</p>`, botao, semFoco: true, salvar: async () => { await fn(); } });
 }
@@ -582,13 +585,16 @@ function formPlanilhaCotacao() {
       if (!linhas.length) throw new Error(fd.quais === 'cotar' ? 'Nenhuma peça “A cotar” nessas marcas. Escolha “Todas em aberto”.' : 'Nenhuma peça em aberto nessas marcas.');
       b.textContent = 'Montando a planilha…';
       const para = fs_.filter(f => fd['fo_' + f.id]);
-      await baixarPlanilhaCotacao(linhas, sel.length < ms.length ? sel : null);
+      // cada planilha gerada vira uma cotação com número (BHC-0001…), pra comparar as respostas depois
+      const cot = novaCotacao(linhas, sel);
+      try { await baixarPlanilhaCotacao(linhas, sel.length < ms.length ? sel : null, cot.num); }
+      catch (err) { excluir('rfq', cot.id); throw err; }
       if (fd.marcar) linhas.forEach(x => {
         const a = S.rfq.find(r => r.id === x.id); if (!a) return;
         const envios = (a.envios || []).filter(e => !para.some(f => f.id === e.f)).concat(para.map(f => ({ f: f.id, d: hoje() })));
-        salvar('rfq', { ...a, situ: a.situ === 'ok' ? 'ok' : 'cotando', envios });
+        salvar('rfq', { ...a, situ: a.situ === 'ok' ? 'ok' : 'cotando', envios, rfq: cot.num });
       });
-      toast(`Planilha com ${plural(linhas.length, 'peça', 'peças')} (${sel.join(', ')}) baixada${para.length && fd.marcar ? ' · registrada pra ' + para.map(f => f.apelido || f.nome).join(', ') : ''}`);
+      toast(`${rfqNum(cot.num)}: planilha com ${plural(linhas.length, 'peça', 'peças')} (${sel.join(', ')}) baixada${para.length && fd.marcar ? ' · registrada pra ' + para.map(f => f.apelido || f.nome).join(', ') : ''}`);
       render();
     }
   });
@@ -965,6 +971,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#modal'
 $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') fecharModal(); });
 
 /* ---------- Início ---------- */
+
+Object.assign(A, A_COT);   // ações da tela de Cotações (js/cotacoes.js)
 
 (async function iniciar() {
   $('#headerDate').textContent = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
