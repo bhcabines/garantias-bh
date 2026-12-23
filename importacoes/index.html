@@ -3,521 +3,65 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>BH Cabines — Importações</title>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<link rel="stylesheet" href="style.css">
+<title>BH Cabines — Controle de Importação</title>
+<link rel="stylesheet" href="style.css?v=20261223a">
+
+<!-- PWA: instalável como app ("Adicionar à tela inicial") -->
+<link rel="manifest" href="../manifest.json">
+<meta name="theme-color" content="#EA5B0C">
+<link rel="icon" href="../icons/icon-192.png">
+<link rel="apple-touch-icon" href="../icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="BH Cabines">
 </head>
 <body>
 
 <header class="hdr">
   <div class="hdr-in">
-    <a href="/garantias-bh/index.html" class="btn-menu-back">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="15 18 9 12 15 6"/></svg>
+    <a href="../index.html" class="hdr-back" title="Voltar ao painel">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
     </a>
     <img src="../logo_extraido/Logo/Logo - Formatos Variados/PNG (Fundo Transparente)/bhcabines_logoredesign_01.png" alt="BH Cabines">
     <div class="hdr-title">
-      <h1>Gestão de Importações</h1>
-      <small>Kanban · Prazos · Conferência DUIMP</small>
+      <h1>Controle de Importação</h1>
+      <small>Pedidos, pagamentos, custos e documentos de cada importação</small>
     </div>
     <div class="ml hdr-right">
+      <span id="syncIndicador" class="sync-indicador">Conectando…</span>
       <span class="header-date" id="headerDate"></span>
-      <a href="/garantias-bh/index.html" class="btn-menu">🏠 Menu</a>
+      <a href="../index.html" class="btn-menu">🏠 Menu</a>
     </div>
   </div>
 </header>
 
-<!-- TOOLBAR -->
-<div class="toolbar">
-  <button class="btn bo" id="btnNovoPedido">+ Novo Pedido</button>
-  <label class="btn bo xlsx-label" style="cursor:pointer">
-    + Nova Invoice
-    <input type="file" id="invoiceXlsxInput" accept=".xlsx,.xls" style="display:none">
-  </label>
-  <button class="btn bgray" id="btnHistorico">📋 Histórico de Pedidos</button>
-  <div class="toolbar-filters">
-    <input type="text" id="filtroKanban" placeholder="Buscar pedido, fornecedor...">
-  </div>
-  <div class="legenda">
-    <span class="leg ok">✔ No prazo</span>
-    <span class="leg atencao">⚠ Atenção</span>
-    <span class="leg atrasado">⛔ Atrasado</span>
-  </div>
+<div class="aviso-topo" id="avisoTopo" style="display:none"></div>
+
+<div class="layout">
+
+  <aside class="sidebar">
+    <nav class="sidebar-inner" id="nav">
+      <a class="nav-item" href="#painel" data-v="painel">📊 Painel <span class="nav-contador" id="ctAlertas"></span></a>
+      <a class="nav-item" href="#pedidos" data-v="pedidos">📦 Pedidos <span class="nav-contador" id="ctPedidos"></span></a>
+      <a class="nav-item" href="#fornecedores" data-v="fornecedores">🏭 Fornecedores</a>
+      <a class="nav-item" href="#produtos" data-v="produtos">🔩 Produtos e cotações</a>
+      <a class="nav-item" href="#financeiro" data-v="financeiro">💵 Financeiro</a>
+      <a class="nav-item" href="#garantia" data-v="garantia">🛠️ Garantia <span class="nav-contador" id="ctGarantias"></span></a>
+      <a class="nav-item" href="#ajustes" data-v="ajustes">⚙️ Ajustes</a>
+    </nav>
+  </aside>
+
+  <main class="main-area" id="main">
+    <div class="card"><p class="muted">Carregando…</p></div>
+  </main>
 </div>
 
-<!-- KANBAN BOARD -->
-<div class="kanban-board" id="kanbanBoard"></div>
+<div class="modal" id="modal" aria-hidden="true"></div>
+<div class="toast" id="toast" role="status" hidden></div>
 
-<!-- PAINEL DE DIVERGÊNCIAS (faltantes/excedentes entre pedido e DUIMPs) -->
-<div class="painel-divergencias">
-  <div class="painel-divergencias-head">
-    <h2>⚠ Divergências de Embarque</h2>
-    <p>Itens com quantidade a mais ou a menos do que foi pedido, comparando com as DUIMPs já lançadas.</p>
-  </div>
-  <div class="table-wrap" style="max-height:40vh">
-    <table id="tblDivergencias">
-      <thead><tr><th>Fornecedor</th><th>Pedido</th><th>Item</th><th>Descrição</th><th>Tipo</th><th>Qtd.</th><th></th></tr></thead>
-      <tbody></tbody>
-    </table>
-  </div>
-</div>
-
-<!-- ===== MODAL: PEDIDO (criar / detalhe) ===== -->
-<div class="modal-overlay" id="modalPedido">
-  <div class="modal-box modal-xl">
-    <div class="modal-head">
-      <h3 id="modalPedidoTitulo">Novo Pedido de Importação</h3>
-      <button class="modal-close" id="closePedido">&times;</button>
-    </div>
-
-    <div class="modal-tabs">
-      <button class="mtab active" data-tab="dados">📋 Dados</button>
-      <button class="mtab" data-tab="itens">📦 Itens do Pedido</button>
-      <button class="mtab" data-tab="duimp">📄 DUIMP</button>
-      <button class="mtab" data-tab="comparacao">🔍 Comparação</button>
-      <button class="mtab" data-tab="alteracoes">📝 Histórico</button>
-    </div>
-
-    <div class="modal-body">
-      <!-- TAB: DADOS -->
-      <div class="mtab-panel active" id="tab-dados">
-        <div class="form-grid">
-          <div class="field"><label>Referência do Pedido <span style="font-size:.6rem;background:#f3f4f6;color:#6b7280;padding:2px 6px;border-radius:4px;margin-left:4px">AUTO</span></label><input type="text" id="pReferencia" readonly style="background:#f6f5f4;color:#6b7280;cursor:default;border-color:#e2e0de"></div>
-          <div class="field"><label>Fornecedor *</label><input type="text" id="pFornecedor" placeholder="Nome do fornecedor"></div>
-          <div class="field"><label>País</label><input type="text" id="pPais" value="China"></div>
-          <div class="field"><label>Data do Pedido *</label><input type="date" id="pDataPedido"></div>
-        </div>
-
-        <div class="section-label">⏱ Prazos (em dias) — preenchidos conforme acordado com o fornecedor</div>
-        <div class="form-grid">
-          <div class="field">
-            <label>Prazo de Transporte Marítimo (dias)</label>
-            <input type="number" id="pPrazoTransporte" min="0" placeholder="Ex: 30">
-          </div>
-          <div class="field">
-            <label>Prazo de Desembaraço (dias)</label>
-            <input type="number" id="pPrazoDesembaraco" min="0" placeholder="Ex: 15">
-          </div>
-        </div>
-
-        <div class="section-label">📅 Datas de Acompanhamento</div>
-        <div class="form-grid">
-          <div class="field"><label>Data de Embarque</label><input type="date" id="pDataEmbarcado"></div>
-          <div class="field"><label>Chegada ao Porto</label><input type="date" id="pDataPorto"></div>
-          <div class="field"><label>Início do Desembaraço</label><input type="date" id="pDataDesembaraco"></div>
-          <div class="field"><label>Data de Entrega</label><input type="date" id="pDataEntregue"></div>
-        </div>
-
-        <div class="form-grid">
-          <div class="field field-wide"><label>Observações</label><input type="text" id="pObs" placeholder="Notas gerais sobre o pedido"></div>
-          <div class="field">
-            <label>Etapa atual</label>
-            <select id="pEtapa"></select>
-          </div>
-        </div>
-      </div>
-
-      <!-- TAB: ITENS -->
-      <div class="mtab-panel" id="tab-itens">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-          <span class="section-label" style="margin:0">Itens do pedido</span>
-          <div style="display:flex;gap:8px;align-items:center">
-            <div id="pedidoXlsxDrop" class="xlsx-drop-btn">
-              <label class="btn bgray btn-sm xlsx-label">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:13px;height:13px;flex-shrink:0"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                Importar .xlsx
-                <input type="file" id="pedidoXlsxInput" accept=".xlsx,.xls" style="display:none">
-              </label>
-            </div>
-            <button class="btn bgray btn-sm" id="btnAddItemManualPedido">+ Adicionar item</button>
-          </div>
-        </div>
-        <div class="table-wrap">
-          <table id="tblItensPedido">
-            <thead><tr><th>ITEM NO</th><th>Descrição</th><th>OE NO</th><th>QTY Pedida</th><th>Preço Unit. (USD)</th><th>Total (USD)</th><th></th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-        <div class="total-bar" id="totalPedidoBar"></div>
-      </div>
-
-      <!-- TAB: DUIMP -->
-      <div class="mtab-panel" id="tab-duimp">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-          <span class="section-label" style="margin:0">DUIMPs registradas neste pedido</span>
-          <button class="btn bgray btn-sm" id="btnNovaDuimp">+ Nova DUIMP</button>
-        </div>
-        <p class="alert-info" style="margin-bottom:14px">Um pedido pode chegar em vários contêineres/DUIMPs diferentes ao longo do tempo. Cadastre uma DUIMP pra cada embarque e lance as adições de cada uma separadamente.</p>
-        <div class="table-wrap" style="max-height:22vh;margin-bottom:18px">
-          <table id="tblListaDuimps">
-            <thead><tr><th>Nº da DUIMP</th><th>Data de Registro</th><th>Adições</th><th>Vlr. FOB Total (USD)</th><th></th></tr></thead>
-            <tbody></tbody>
-          </table>
-        </div>
-
-        <div id="duimpSelecionadaBox" style="display:none">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-            <span class="section-label" style="margin:0">Adições da DUIMP <strong id="duimpSelecionadaLabel"></strong></span>
-            <button class="btn bgray btn-sm" id="btnAddAdicao">+ Adicionar adição</button>
-          </div>
-          <div class="table-wrap">
-            <table id="tblDuimp">
-              <thead><tr>
-                <th>Adição</th><th>NCM</th><th>Descrição</th><th>Ref. ITEM NO</th>
-                <th>Qtd. Estatística</th><th>Unidade</th><th>Vlr. FOB Unit. (USD)</th><th>Vlr. FOB Total (USD)</th><th></th>
-              </tr></thead>
-              <tbody></tbody>
-            </table>
-          </div>
-        </div>
-        <div class="alert-info" id="duimpSemSelecao">Cadastre uma DUIMP acima (ou selecione uma já existente) pra lançar as adições dela.</div>
-      </div>
-
-      <!-- TAB: COMPARAÇÃO -->
-      <div class="mtab-panel" id="tab-comparacao">
-        <div id="comparacaoContent">
-          <div class="alert-info">Para gerar a comparação, preencha os <strong>Itens do Pedido</strong> e as <strong>Adições da DUIMP</strong>, depois clique em "Comparar".</div>
-        </div>
-        <button class="btn bo" id="btnComparar" style="margin-top:14px">🔍 Comparar Pedido × DUIMP</button>
-      </div>
-
-      <!-- TAB: HISTÓRICO DE ALTERAÇÕES -->
-      <div class="mtab-panel" id="tab-alteracoes">
-        <div id="alteracoesContent">
-          <div class="alert-info">Histórico de alterações de datas deste pedido.</div>
-        </div>
-      </div>
-    </div>
-
-    <div class="modal-foot">
-      <button class="btn bgray" id="btnCancelarPedido">Cancelar</button>
-      <button class="btn bk" id="btnSalvarPedido">Salvar Pedido</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== MODAL: AVANÇAR ETAPA ===== -->
-<div class="modal-overlay" id="modalEtapa">
-  <div class="modal-box" style="max-width:440px">
-    <div class="modal-head">
-      <h3 id="modalEtapaTitulo">Avançar Etapa</h3>
-      <button class="modal-close" id="closeEtapa">&times;</button>
-    </div>
-    <div class="modal-body">
-      <p id="modalEtapaDesc" style="font-size:.85rem;color:#666;margin-bottom:16px"></p>
-      <div class="field">
-        <label id="modalEtapaLabelData">Data</label>
-        <input type="date" id="etapaData">
-      </div>
-      <div class="field" style="margin-top:12px">
-        <label>Observação (opcional)</label>
-        <input type="text" id="etapaObs" placeholder="Nota sobre esta etapa">
-      </div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn bgray" id="btnCancelarEtapa">Cancelar</button>
-      <button class="btn bo" id="btnConfirmarEtapa">Confirmar</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== MODAL: ITEM DE PEDIDO (manual) ===== -->
-<div class="modal-overlay" id="modalItemPedido">
-  <div class="modal-box" style="max-width:520px">
-    <div class="modal-head">
-      <h3>Item do Pedido</h3>
-      <button class="modal-close" id="closeItemPedido">&times;</button>
-    </div>
-    <div class="modal-body">
-      <div class="form-grid">
-        <div class="field"><label>ITEM NO *</label><input type="text" id="ipItemNo" placeholder="Ex: VW001-001"></div>
-        <div class="field field-wide"><label>Descrição</label><input type="text" id="ipDescricao"></div>
-        <div class="field field-wide"><label>OE NO</label><input type="text" id="ipOeNo"></div>
-        <div class="field"><label>QTY Pedida</label><input type="number" id="ipQtd" step="1" value="0"></div>
-        <div class="field"><label>Preço Unit. (USD)</label><input type="number" id="ipPreco" step="0.01" value="0"></div>
-      </div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn bgray" id="btnCancelarItemPedido">Cancelar</button>
-      <button class="btn bk" id="btnSalvarItemPedido">Salvar</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== MODAL: MAPEAMENTO DE COLUNAS DO XLSX (itens do pedido) ===== -->
-<div class="modal-overlay" id="modalMapeamentoXlsx">
-  <div class="modal-box modal-xl">
-    <div class="modal-head">
-      <h3>Mapear colunas do arquivo</h3>
-      <button class="modal-close" id="closeMapeamentoXlsx">&times;</button>
-    </div>
-    <div class="modal-body">
-      <p class="alert-info" style="margin-bottom:14px">Cada fornecedor manda a planilha com um layout diferente (às vezes com blocos de endereço/data antes da tabela de itens). Veja a planilha crua abaixo, escolha a partir de qual linha começam os itens de verdade, e diga em qual coluna letra está cada informação.</p>
-
-      <div class="field" style="max-width:260px;margin-bottom:14px">
-        <label>A partir de qual linha começam os itens?</label>
-        <input type="number" id="mapLinhaInicial" min="1" value="1">
-      </div>
-
-      <div class="section-label" style="margin-top:0">Prévia do arquivo (linha destacada = 1ª linha de item)</div>
-      <div class="table-wrap" style="max-height:220px;margin-bottom:18px">
-        <table id="tblPreviaBruta"><thead></thead><tbody></tbody></table>
-      </div>
-
-      <div class="section-label">Em qual coluna está cada informação?</div>
-      <div class="table-wrap" style="max-height:220px;margin-bottom:18px">
-        <table id="tblMapeamentoColunas">
-          <thead><tr><th>Campo do sistema</th><th>Coluna</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-
-      <div class="section-label">Prévia dos itens reconhecidos</div>
-      <div id="previaMapeadaContent"></div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn bgray" id="btnCancelarMapeamento">Cancelar</button>
-      <button class="btn bk" id="btnConfirmarMapeamento">Confirmar Importação</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== MODAL: NOVA/EDITAR DUIMP (cabeçalho) ===== -->
-<div class="modal-overlay" id="modalDuimpHeader">
-  <div class="modal-box" style="max-width:440px">
-    <div class="modal-head">
-      <h3 id="modalDuimpHeaderTitulo">Nova DUIMP</h3>
-      <button class="modal-close" id="closeDuimpHeader">&times;</button>
-    </div>
-    <div class="modal-body">
-      <div class="field"><label>Nº da DUIMP</label><input type="text" id="dhNumero" placeholder="Ex: 26/0000000-0"></div>
-      <div class="field" style="margin-top:12px"><label>Data de Registro</label><input type="date" id="dhDataRegistro"></div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn bgray" id="btnCancelarDuimpHeader">Cancelar</button>
-      <button class="btn bk" id="btnSalvarDuimpHeader">Salvar</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== MODAL: ADIÇÃO DUIMP ===== -->
-<div class="modal-overlay" id="modalAdicao">
-  <div class="modal-box" style="max-width:560px">
-    <div class="modal-head">
-      <h3>Adição da DUIMP</h3>
-      <button class="modal-close" id="closeAdicao">&times;</button>
-    </div>
-    <div class="modal-body">
-      <div class="form-grid">
-        <div class="field"><label>Nº da Adição</label><input type="text" id="adAdicao" placeholder="Ex: 001"></div>
-        <div class="field"><label>NCM</label><input type="text" id="adNcm"></div>
-        <div class="field field-wide"><label>Descrição</label><input type="text" id="adDescricao"></div>
-        <div class="field"><label>Ref. ITEM NO (do pedido)</label><input type="text" id="adItemNo" placeholder="Ex: VW001-001"></div>
-        <div class="field"><label>Qtd. Estatística</label><input type="number" id="adQtd" step="0.001" value="0"></div>
-        <div class="field"><label>Unidade</label><input type="text" id="adUnidade" placeholder="UN, KG..."></div>
-        <div class="field"><label>Vlr. FOB Unit. (USD)</label><input type="number" id="adFobUnit" step="0.01" value="0"></div>
-        <div class="field"><label>Vlr. FOB Total (USD)</label><input type="number" id="adFobTotal" step="0.01" value="0"></div>
-      </div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn bgray" id="btnCancelarAdicao">Cancelar</button>
-      <button class="btn bk" id="btnSalvarAdicao">Salvar</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== MODAL: ALERTA DE FABRICAÇÃO ===== -->
-<div class="modal-overlay" id="modalAlerta">
-  <div class="modal-box" style="max-width:520px">
-    <div class="modal-head" id="alertaHead">
-      <h3 id="alertaTitulo"></h3>
-      <div id="alertaBadge"></div>
-    </div>
-    <div class="modal-body">
-      <div id="alertaInfoBox"></div>
-      <div class="alerta-timeline" id="alertaTimeline"></div>
-      <div class="field" style="margin-top:18px">
-        <label id="alertaLabelObs">Observação / update do fornecedor</label>
-        <textarea id="alertaObs" rows="3" style="padding:9px 11px;border:1.5px solid #e2e0de;border-radius:8px;font-size:.85rem;font-family:inherit;resize:vertical;width:100%" placeholder="Descreva o status recebido do fornecedor..."></textarea>
-      </div>
-      <div id="alertaNegociacao" style="margin-top:14px">
-        <div class="negoc-label">📅 Nova data negociada com o fornecedor</div>
-        <div class="field" style="margin-top:6px">
-          <label>Nova data de despacho acordada</label>
-          <input type="date" id="alertaNovaData">
-        </div>
-        <small class="negoc-hint">Opcional · Permitido apenas 1 renegociação por etapa · deixe em branco para não alterar o prazo</small>
-      </div>
-      <div id="alertaNegociacaoInfo" style="display:none;margin-top:14px"></div>
-      <div class="alerta-counter" id="alertaCounter" style="display:none"></div>
-    </div>
-    <div class="modal-foot" style="justify-content:space-between">
-      <button class="btn bgray" id="btnAlertaSnooze">⏰ Verificar depois</button>
-      <button class="btn bo" id="btnAlertaRegistrar">✔ Registrar update</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== MODAL: CONFIRMAR EXCLUSÃO ===== -->
-<div class="modal-overlay" id="modalExcluir">
-  <div class="modal-box" style="max-width:480px">
-    <div class="modal-head">
-      <h3>Excluir Pedido</h3>
-      <button class="modal-close" id="closeExcluir">&times;</button>
-    </div>
-    <div class="modal-body">
-      <p id="excluirDesc" style="font-size:.9rem;font-weight:600;color:#1a1a1a;margin-bottom:14px"></p>
-      <div style="background:#fee2e2;border:1px solid #fca5a5;border-radius:10px;padding:12px 14px;margin-bottom:16px;font-size:.8rem;color:#991b1b">
-        ⚠️ O pedido será marcado como <strong>cancelado</strong> e movido para o Histórico. Esta ação não pode ser desfeita.
-      </div>
-      <div class="field">
-        <label>Justificativa do cancelamento *</label>
-        <textarea id="excluirJustificativa" rows="4" style="padding:9px 11px;border:1.5px solid #e2e0de;border-radius:8px;font-size:.85rem;font-family:inherit;resize:vertical;width:100%" placeholder="Descreva o motivo do cancelamento..."></textarea>
-      </div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn bgray" id="btnCancelarExcluir">Voltar</button>
-      <button class="btn btn-del-confirm" id="btnConfirmarExcluir">🗑 Confirmar Cancelamento</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== MODAL: HISTÓRICO DE PEDIDOS ===== -->
-<div class="modal-overlay" id="modalHistorico">
-  <div class="modal-box modal-xl">
-    <div class="modal-head">
-      <h3>📋 Histórico de Pedidos</h3>
-      <button class="modal-close" id="closeHistorico">&times;</button>
-    </div>
-    <div class="modal-body">
-      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
-        <div class="filtro-chips" id="historicoFiltros" style="margin-bottom:0">
-          <button class="filtro-chip active" data-filtro="aberto">Em Aberto</button>
-          <button class="filtro-chip" data-filtro="cancelado">Cancelados</button>
-          <button class="filtro-chip" data-filtro="todos">Todos</button>
-        </div>
-        <input type="text" id="historicoBusca" placeholder="Buscar por fornecedor, referência ou data (dd/mm/aaaa)..." style="flex:1;min-width:220px;padding:8px 12px;border:1.5px solid var(--border);border-radius:8px;font-size:.82rem;font-family:inherit">
-      </div>
-      <div class="table-wrap" style="max-height:65vh">
-        <table id="tblHistorico">
-          <thead><tr>
-            <th>Referência</th><th>Fornecedor</th><th>País</th>
-            <th>Data Pedido</th><th>Etapa</th><th>Status</th>
-            <th>Motivo Cancelamento</th><th>Data Cancelamento</th><th></th>
-          </tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </div>
-    <div class="modal-foot" style="justify-content:space-between">
-      <button class="btn bgray" id="btnResetarDadosModulo" style="opacity:.5;font-size:.72rem" title="Apaga todos os pedidos, embarques e pastas de fornecedor deste módulo">Resetar dados do módulo</button>
-      <button class="btn bgray" id="closeHistoricoBtn">Fechar</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== MODAL: DETALHE DA PASTA DE FORNECEDOR ===== -->
-<div class="modal-overlay" id="modalDetalhePasta">
-  <div class="modal-box modal-xl">
-    <div class="modal-head">
-      <h3 id="detalhePastaTitulo">Pasta do Fornecedor</h3>
-      <button class="modal-close" id="closeDetalhePasta">&times;</button>
-    </div>
-    <div class="modal-body">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <span class="section-label" style="margin:0">Pendente por item (soma de todos os pedidos)</span>
-        <button class="btn bo btn-sm" id="btnNovoPedidoDaPasta">+ Novo Pedido</button>
-      </div>
-      <div class="table-wrap" style="max-height:26vh;margin-bottom:20px">
-        <table id="tblDetalhePastaPendentes">
-          <thead><tr><th>ITEM NO</th><th>Descrição</th><th>Qtd. Pendente</th><th>Valor Pendente (USD)</th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-
-      <div class="section-label">Pedidos lançados (ordem PEPS — mais antigo primeiro)</div>
-      <div id="detalhePastaPedidosContainer"></div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn bgray" id="btnFecharDetalhePasta">Fechar</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== MODAL: NOVO PEDIDO DE FABRICAÇÃO (pasta do fornecedor) ===== -->
-<div class="modal-overlay" id="modalNovoPedidoFornecedor">
-  <div class="modal-box modal-xl">
-    <div class="modal-head">
-      <h3>Novo Pedido de Fabricação</h3>
-      <button class="modal-close" id="closeNovoPedidoFornecedor">&times;</button>
-    </div>
-    <div class="modal-body">
-      <div class="form-grid">
-        <div class="field">
-          <label>Fornecedor *</label>
-          <select id="npfFornecedorSelect"></select>
-        </div>
-        <div class="field"><label>Data do Pedido *</label><input type="date" id="npfData"></div>
-        <div class="field"><label>Tempo de Fabricação (dias)</label><input type="number" id="npfTempoFabricacao" min="0" placeholder="Ex: 90"></div>
-      </div>
-
-      <div class="field" id="npfFornecedorNovoWrap" style="display:none;margin-top:4px">
-        <div class="form-grid">
-          <div class="field"><label>Nome do novo fornecedor *</label><input type="text" id="npfFornecedorNovoNome" placeholder="Nome do fornecedor"></div>
-          <div class="field"><label>País</label><input type="text" id="npfFornecedorNovoPais" value="China"></div>
-        </div>
-      </div>
-
-      <div style="display:flex;justify-content:space-between;align-items:center;margin:16px 0 12px">
-        <span class="section-label" style="margin:0">Itens do pedido</span>
-        <div id="npfXlsxDrop" class="xlsx-drop-btn">
-          <label class="btn bgray btn-sm xlsx-label">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:13px;height:13px;flex-shrink:0"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            Importar .xlsx
-            <input type="file" id="npfXlsxInput" accept=".xlsx,.xls" style="display:none">
-          </label>
-        </div>
-      </div>
-      <div class="table-wrap">
-        <table id="tblItensPedidoFabricacao">
-          <thead><tr><th>ITEM NO</th><th>Descrição</th><th>OE NO</th><th>QTY Pedida</th><th></th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn bgray" id="btnCancelarNovoPedidoFornecedor">Cancelar</button>
-      <button class="btn bk" id="btnSalvarNovoPedidoFornecedor">Salvar Pedido</button>
-    </div>
-  </div>
-</div>
-
-<!-- ===== MODAL: NOVA INVOICE (cabeçalho) ===== -->
-<div class="modal-overlay" id="modalNovaInvoice">
-  <div class="modal-box" style="max-width:520px">
-    <div class="modal-head">
-      <h3>Nova Invoice</h3>
-      <button class="modal-close" id="closeNovaInvoice">&times;</button>
-    </div>
-    <div class="modal-body">
-      <p class="alert-info" style="margin-bottom:14px">Confirme os dados abaixo (extraídos automaticamente do arquivo, quando possível) antes de mapear os itens.</p>
-      <div class="field">
-        <label>Fornecedor (pasta) *</label>
-        <select id="niFornecedor"></select>
-        <small class="negoc-hint" id="niFornecedorDetectado"></small>
-      </div>
-      <div class="form-grid" style="margin-top:12px">
-        <div class="field"><label>Data da Invoice</label><input type="date" id="niData"></div>
-        <div class="field"><label>Nº da Invoice</label><input type="text" id="niNumero" placeholder="Ex: WSD260608"></div>
-        <div class="field field-wide"><label>Contêiner / Lacre</label><input type="text" id="niContainer" placeholder="Ex: MRSU2236120/CN4843122"></div>
-      </div>
-    </div>
-    <div class="modal-foot">
-      <button class="btn bgray" id="btnCancelarNovaInvoice">Cancelar</button>
-      <button class="btn bk" id="btnContinuarInvoice">Continuar para mapeamento de itens</button>
-    </div>
-  </div>
-</div>
-
-<script src="script.js"></script>
+<script src="js/base.js?v=20261223a"></script>
+<script src="js/telas.js?v=20261223a"></script>
+<script src="js/excel.js?v=20261223a"></script>
+<script src="js/acoes.js?v=20261223a"></script>
 </body>
 </html>
