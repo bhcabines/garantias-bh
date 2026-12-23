@@ -367,6 +367,8 @@ const tamanhoImagem = src => new Promise(ok => { const i = new Image(); i.onload
 
 // Nome da marca em inglês, pra planilha que vai ao fornecedor.
 const MARCA_EN = { MB: 'Mercedes-Benz', Volvo: 'Volvo', Scania: 'Scania', Daf: 'DAF', Iveco: 'Iveco', Diversos: 'Various' };
+// Senha só pra travar a planilha que vai ao fornecedor (evita mexer sem querer; não protege nada sigiloso).
+const SENHA_PLANILHA = 'BHCabines';
 const TITULO_MARCA = m => m === 'Diversos' ? 'OTHER BRANDS (VARIOUS)' : MARCA_EN[m].toUpperCase() + ' PARTS';
 
 async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
@@ -376,7 +378,7 @@ async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
   const ws = wb.addWorksheet('RFQ', { views: [{ state: 'frozen', ySplit: 6 }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
   // [cabeçalho, largura, coluna do fornecedor?]
   const COL = [['No.', 5], ['Photo', 13], ['Our part code', 16], ['Brand', 15], ['Description', 36], ['OEM / Original code', 22], ['Qty', 8],
-    ['Your part code', 18, 1], ['Unit price (USD)', 14, 1], ['MOQ', 9, 1], ['Lead time (days)', 12, 1], ['Remarks', 26, 1], ['ref', 4]];
+    ['Your part code', 18, 1], ['Unit price (USD)', 14, 1], ['Lead time (days)', 12, 1], ['Remarks', 26, 1], ['ref', 4]];
   ws.columns = COL.map(([, w]) => ({ width: w }));
   ws.getColumn(COL.length).hidden = true;   // id da linha, pra ler a resposta depois
   const LARANJA = 'FFEA5B0C', OURO = 'FFB7791F', AMARELO = 'FFFFF4CC', BORDA = { style: 'thin', color: { argb: 'FFD6D3CE' } };
@@ -387,7 +389,7 @@ async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
     ['REQUEST FOR QUOTATION', { bold: true, size: 16, color: { argb: LARANJA } }],
     [`From: BH Cabines    ·    Date: ${fD(hoje())}`, { size: 11 }],
     [`To: ${f ? f.nome + (f.contato ? ' – Attn. ' + f.contato : '') : ''}`, { size: 11, bold: !!f }],
-    ['Please fill in the yellow columns: your part code, unit price (USD, FOB), MOQ, production lead time and remarks. Thank you!', { italic: true, size: 10, color: { argb: 'FF666666' } }]
+    ['Please fill in the yellow columns: your part code, unit price (USD, FOB), production lead time and remarks. The other cells are locked. Thank you!', { italic: true, size: 10, color: { argb: 'FF666666' } }]
   ];
   linhasTopo.forEach(([txt, font], i) => { ws.mergeCells(`A${i + 1}:${ult}${i + 1}`); const c = ws.getCell(`A${i + 1}`); c.value = txt; c.font = font; });
   ws.getRow(1).height = 24;
@@ -418,15 +420,16 @@ async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
     r++;
     for (const x of doBloco) {
     const row = ws.getRow(r);
-    row.values = [++n, '', x.cod || '', MARCA_EN[m], x.desc || '', x.oem || '', N(x.q) || '', '', '', '', '', '', x.id];
-    const src = FOTOS[x.id] || (x.pid && FOTOS[x.pid]) || '';
+    row.values = [++n, '', x.cod || '', MARCA_EN[m], x.desc || '', x.oem || '', N(x.q) || '', '', '', '', '', x.id];
+    const src = fotoDaFalta(x);
     const ext = (src.match(/^data:image\/(jpeg|png);base64,/) || [])[1];
     row.height = ext ? 62 : 22;
     COL.forEach(([, , dele], j) => {
       const c = row.getCell(j + 1);
       c.border = borda;
       c.alignment = { vertical: 'middle', wrapText: true, horizontal: j === 0 || j === 6 ? 'center' : 'left' };
-      if (dele) c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AMARELO } };
+      // só as colunas amarelas ficam liberadas pro fornecedor escrever; o resto fica travado
+      if (dele) { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AMARELO } }; c.protection = { locked: false }; }
     });
     row.getCell(7).numFmt = '#,##0';
     row.getCell(9).numFmt = '#,##0.00##';
@@ -440,6 +443,8 @@ async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
     r++;
     }
   }
+  // Trava a folha: o fornecedor só escreve nas colunas amarelas (pode alargar coluna/linha pra ler).
+  await ws.protect(SENHA_PLANILHA, { selectLockedCells: true, selectUnlockedCells: true, formatColumns: true, formatRows: true, spinCount: 1000 });
   const nome = ['Cotacao', f ? (f.apelido || f.nome) : 'precotacao', ...(marcasNoNome ? [marcasNoNome.join('-')] : []), hoje()].join('_').replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx';
   const buf = await wb.xlsx.writeBuffer();
   baixarArquivo(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nome);

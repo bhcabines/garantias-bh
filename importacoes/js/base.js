@@ -75,6 +75,7 @@ let FOTOS = {};                    // produtoId -> foto pequena (data:image/jpeg
 let versaoLocal = '';
 let servidorPronto = false;
 let carregado = false;             // já tem dados (do servidor ou da cópia do aparelho)
+let fotosProntas = false;          // já buscou as fotos no servidor
 let semAcesso = false;
 let falhaInicial = '';             // servidor não respondeu na abertura (e não há cópia no aparelho)
 
@@ -222,6 +223,7 @@ async function carregarTudo(silencioso) {
   if (r.danificados) toast(r.danificados + ' registro(s) danificado(s) na planilha foram ignorados.');
   if (!temPendentes()) sync('✓ Atualizado', 'bom');
   if (silencioso) renderFundo(); else render();
+  catalogarPecas();
 }
 
 async function conferirMudancas() {
@@ -233,7 +235,7 @@ async function conferirMudancas() {
 }
 
 async function carregarFotos() {
-  try { const r = await api('importacaoFotos', null, 90000); FOTOS = r.fotos || {}; renderFundo(); } catch (e) { console.error(e); }
+  try { const r = await api('importacaoFotos', null, 90000); FOTOS = r.fotos || {}; fotosProntas = true; renderFundo(); catalogarPecas(); } catch (e) { console.error(e); }
 }
 
 // [{id, foto}] — várias por chamada.
