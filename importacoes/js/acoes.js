@@ -591,7 +591,7 @@ function formPlanilhaCotacao() {
       catch (err) { excluir('rfq', cot.id); throw err; }
       if (fd.marcar) linhas.forEach(x => {
         const a = S.rfq.find(r => r.id === x.id); if (!a) return;
-        const envios = (a.envios || []).filter(e => !para.some(f => f.id === e.f)).concat(para.map(f => ({ f: f.id, d: hoje() })));
+        const envios = (a.envios || []).filter(e => !para.some(f => f.id === e.f)).concat(para.map(f => ({ f: f.id, d: hoje(), c: cot.num })));
         salvar('rfq', { ...a, situ: a.situ === 'ok' ? 'ok' : 'cotando', envios, rfq: cot.num });
       });
       toast(`${rfqNum(cot.num)}: planilha com ${plural(linhas.length, 'peça', 'peças')} (${sel.join(', ')}) baixada${para.length && fd.marcar ? ' · registrada pra ' + para.map(f => f.apelido || f.nome).join(', ') : ''}`);

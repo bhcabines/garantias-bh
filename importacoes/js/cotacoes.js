@@ -19,6 +19,28 @@ function novaCotacao(linhas, marcas) {
   });
 }
 
+// Linhas da pré-cotação ligadas a esta cotação (a linha guarda o número da última cotação em que entrou).
+const linhasDaCotacao = c => FALTAS().filter(x => N(x.rfq) === N(c.num));
+
+// Ao excluir uma cotação: cada linha ligada a ela sai da cotação. Se a peça ainda está em outra
+// cotação, passa a apontar pra mais nova delas; se não, volta pra "A cotar" e perde os envios registrados.
+function desvincularCotacao(c) {
+  const outras = COTS().filter(o => o.id !== c.id);
+  linhasDaCotacao(c).forEach(x => {
+    const ant = outras.find(o => (o.itens || []).some(it => it.id === x.id));
+    const novo = { ...x };
+    if (ant) {
+      novo.rfq = ant.num;
+      novo.envios = (x.envios || []).filter(e => N(e.c) === N(ant.num));
+    } else {
+      delete novo.rfq;
+      novo.envios = [];
+      if (situ(x) !== 'ok') novo.situ = 'cotar';
+    }
+    salvar('rfq', novo);
+  });
+}
+
 /* ---------- Nome da empresa → fornecedor cadastrado (sem criar duplicado) ---------- */
 
 // Tira acento, pontuação, espaços e a forma jurídica (Co., Ltd., Inc.…): "Danyang Auto-Parts Co.,Ltd" e "DANYANG AUTOPARTS" dão a mesma chave.
@@ -280,7 +302,11 @@ const A_COT = {
   cotDelResp: id => { const r = S.rfq.find(x => x.id === id); if (!r) return; confirmar('Tirar esta resposta?', `Os preços de <b>${esc(fcurto(r.f))}</b> saem desta cotação. Dá pra subir a planilha de novo depois.`, 'Tirar', async () => { excluir('rfq', id); render(); }); },
   cotDel: id => {
     const c = S.rfq.find(x => x.id === id); if (!c) return;
-    confirmar('Excluir a cotação ' + rfqNum(c.num) + '?', 'A cotação e as respostas dos fornecedores serão apagadas. As peças continuam na pré-cotação.', 'Excluir', async () => {
+    const outras = COTS().filter(o => o.id !== c.id);
+    const n = linhasDaCotacao(c).filter(x => situ(x) !== 'ok' && !outras.some(o => (o.itens || []).some(it => it.id === x.id))).length;
+    confirmar('Excluir a cotação ' + rfqNum(c.num) + '?', 'A cotação e as respostas dos fornecedores serão apagadas.' +
+      (n ? ` ${n === 1 ? 'A peça dela volta' : 'As ' + n + ' peças dela voltam'} pra <b>A cotar</b> na pré-cotação, sem o número ${rfqNum(c.num)}.` : ''), 'Excluir', async () => {
+      desvincularCotacao(c);
       RESPS(id).forEach(r => excluir('rfq', r.id)); excluir('rfq', id); UI.cot = null; render();
     });
   }
