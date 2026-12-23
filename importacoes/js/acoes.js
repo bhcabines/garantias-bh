@@ -459,9 +459,37 @@ function faltaDoProduto(prid) {
   });
 }
 
+// Janela pra pôr foto: primeiro oferece colar (Ctrl+V, botão direito → Colar ou arrastar); procurar arquivo é a segunda opção.
+// alvo: id da linha da pré-cotação, ou '' pra peça que ainda vai ser anotada.
+function janelaFoto(alvo, titulo) {
+  modal({
+    titulo: titulo || 'Pôr foto',
+    html: `<div class="inteiro">
+      <div class="zona-colar" id="zonaColar" contenteditable="true" spellcheck="false" data-alvo="${esc(alvo)}" role="textbox" aria-label="Cole a imagem aqui">
+        <b>Cole a imagem aqui</b><span>Ctrl+V &nbsp;·&nbsp; ou botão direito → Colar &nbsp;·&nbsp; ou arraste a foto pra cá</span></div>
+      <p class="dica" style="text-align:center;margin-top:10px">Copie a foto de onde ela estiver (site, WhatsApp, e-mail: botão direito → Copiar imagem) e cole aqui.</p></div>`,
+    extra: '<button type="button" class="btn blinha" data-a="ftProcurar">📁 Procurar arquivo</button>',
+    semFoco: true
+  });
+  const z = $('#zonaColar');
+  z.focus();
+  z.addEventListener('beforeinput', e => e.preventDefault());   // é só pra colar: não deixa digitar nem apagar o texto
+  z.addEventListener('dragover', e => { e.preventDefault(); z.classList.add('sobre'); });
+  z.addEventListener('dragleave', () => z.classList.remove('sobre'));
+  z.addEventListener('drop', e => {
+    e.preventDefault(); z.classList.remove('sobre');
+    const f = [...((e.dataTransfer && e.dataTransfer.files) || [])].find(x => /^image\//.test(x.type));
+    if (f) usarFoto(alvo, f); else toast('Isso não é uma imagem');
+  });
+}
+function usarFoto(alvo, blob) {
+  fecharModal();
+  if (alvo) fotoNaFalta(alvo, blob); else fotoDaPecaNova(blob);
+}
+
 function zoomFalta(id) {
   const x = S.rfq.find(r => r.id === id); if (!x) return;
-  if (!FOTOS[id]) { pedirImagem().then(f => { if (f) fotoNaFalta(id, f); }); return; }
+  if (!FOTOS[id]) { janelaFoto(id, 'Foto · ' + (x.desc || x.cod || 'peça')); return; }
   modal({
     titulo: x.desc || x.cod || 'Foto',
     html: `<div class="inteiro"><img class="foto-grande" src="${FOTOS[id]}" alt="Foto"></div>`,
@@ -715,9 +743,10 @@ const A = {
   rfqPreco: fid => rfqLancarPrecos(fid),
   filtroFalta: k => { UI.ff = k; render(); },
   abaMarca: k => { UI.fm = k || ''; if (k) UI.fn.marca = k; lsSet(LS_MARCA, UI.fm); render(); },
-  ftFotoNova: () => { pedirImagem().then(f => { if (f) fotoDaPecaNova(f); }); },
+  ftFotoNova: () => janelaFoto('', 'Foto da peça nova'),
+  ftProcurar: () => { const z = $('#zonaColar'); if (!z) return; const alvo = z.dataset.alvo; pedirImagem().then(f => { if (f) usarFoto(alvo, f); }); },
   ftFoto: id => zoomFalta(id),
-  ftFotoTrocar: id => { fecharModal(); pedirImagem().then(f => { if (f) fotoNaFalta(id, f); }); },
+  ftFotoTrocar: id => { const x = S.rfq.find(r => r.id === id); janelaFoto(id, 'Trocar foto · ' + ((x && (x.desc || x.cod)) || 'peça')); },
   ftFotoTirar: id => confirmar('Tirar a foto?', 'A foto desta peça será apagada.', 'Tirar foto', async () => { exigirServidor(); await salvarFotos([{ id, foto: '' }]); render(); }),
   ftDel: id => { const x = S.rfq.find(r => r.id === id); if (!x) return; confirmar('Apagar da lista?', `<b>${esc(x.desc || x.cod)}</b> sai da pré-cotação.`, 'Apagar', async () => { excluirFalta(id); render(); }); },
   ftLimpaOk: () => { const ok = FALTAS().filter(x => situ(x) === 'ok'); confirmar('Limpar os resolvidos?', `${plural(ok.length, 'peça resolvida sai', 'peças resolvidas saem')} da lista. As outras ficam.`, 'Limpar', async () => { ok.forEach(x => excluirFalta(x.id)); if (UI.ff === 'ok') UI.ff = 'abertos'; render(); }); },
@@ -838,8 +867,15 @@ document.addEventListener('submit', async e => {
 });
 
 document.addEventListener('paste', e => {
-  if (UI.v !== 'precotacao' || !carregado || $('#modal').classList.contains('aberto')) return;
+  const zona = $('#modal').classList.contains('aberto') ? $('#zonaColar') : null;
+  if (!zona && (UI.v !== 'precotacao' || !carregado || $('#modal').classList.contains('aberto'))) return;
   const cd = e.clipboardData; if (!cd) return;
+  if (zona) {   // janela de foto aberta: a imagem vai pra peça dela
+    e.preventDefault();
+    const it = [...cd.items].find(i => i.kind === 'file' && /^image\//.test(i.type)), b = it && it.getAsFile();
+    if (b) usarFoto(zona.dataset.alvo, b); else toast('Não tem imagem copiada. Copie a foto (botão direito → Copiar imagem) e cole de novo.');
+    return;
+  }
   if ((cd.getData('text/plain') || '').trim()) return;   // texto (até células copiadas do Excel): cola normal
   const item = [...cd.items].find(i => i.kind === 'file' && /^image\//.test(i.type));
   const blob = item && item.getAsFile(); if (!blob) return;

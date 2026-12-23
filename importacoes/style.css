@@ -302,6 +302,10 @@ pre.texto{white-space:pre-wrap;font:.8rem/1.55 ui-monospace,Consolas,Menlo,monos
 .tbl-input.txt{width:100%;min-width:90px;text-align:left}
 .tbl-input.cod{width:112px;text-align:left}
 .tbl-input.marca{width:150px;text-align:left}
+.zona-colar{border:2px dashed #eab08c;background:var(--orange-dim);border-radius:14px;min-height:180px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:20px;cursor:text;caret-color:transparent;outline:none}
+.zona-colar b{font-size:1.1rem;color:var(--orange)}
+.zona-colar span{font-size:.8rem;color:#777}
+.zona-colar:focus,.zona-colar.sobre{border-color:var(--orange);background:rgba(234,91,12,.13)}
 .marcas-check{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;border:1px solid var(--border);border-radius:10px;padding:2px 10px}
 .marcas-check .check{border-bottom:1px solid #f0efed}
 .marcas-check .check .filtro-n{margin-left:auto;font-size:.76rem}
