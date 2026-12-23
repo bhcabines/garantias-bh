@@ -296,12 +296,12 @@ pre.texto{white-space:pre-wrap;font:.8rem/1.55 ui-monospace,Consolas,Menlo,monos
 }
 
 /* ===== Lista de faltantes ===== */
-.falta-campos{display:grid;grid-template-columns:52px minmax(100px,1fr) minmax(100px,.9fr) minmax(180px,2.2fr) minmax(120px,1.1fr) 80px auto;grid-template-areas:"foto cod marca desc oem q btn";gap:10px;align-items:end}
-.falta-foto{grid-area:foto}.falta-cod{grid-area:cod}.falta-marca{grid-area:marca}.falta-desc{grid-area:desc}.falta-oem{grid-area:oem}.falta-q{grid-area:q}.falta-botao{grid-area:btn}
+.falta-campos{display:grid;grid-template-columns:52px minmax(100px,1fr) minmax(100px,.9fr) minmax(180px,2.2fr) minmax(120px,1.1fr) 80px auto;grid-template-areas:"foto cod marca desc oem q btn" ". obs obs obs obs . .";gap:10px;align-items:end}
+.falta-foto{grid-area:foto}.falta-cod{grid-area:cod}.falta-marca{grid-area:marca}.falta-desc{grid-area:desc}.falta-oem{grid-area:oem}.falta-q{grid-area:q}.falta-obs{grid-area:obs}.falta-botao{grid-area:btn}
 .falta-botao .btn{white-space:nowrap}
 .tbl-input.txt{width:100%;min-width:90px;text-align:left}
-.tbl-input.cod{width:112px;text-align:left}
-.tbl-input.marca{width:150px;text-align:left}
+.tbl-input.cod{width:100px;text-align:left}
+.tbl-input.marca{width:112px;text-align:left}
 .zona-colar{border:2px dashed #eab08c;background:var(--orange-dim);border-radius:14px;min-height:180px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;padding:20px;cursor:text;caret-color:transparent;outline:none}
 .zona-colar b{font-size:1.1rem;color:var(--orange)}
 .zona-colar span{font-size:.8rem;color:#777}
@@ -314,16 +314,18 @@ pre.texto{white-space:pre-wrap;font:.8rem/1.55 ui-monospace,Consolas,Menlo,monos
 .abas-marcas .aba{font-size:.88rem;padding:12px 18px}
 select.tbl-input.marca{padding:6px 8px}
 #buscaFaltas{max-width:280px}
-table.faltas .col-desc{width:45%;min-width:260px}
+table.faltas .col-desc{width:28%;min-width:170px}
+table.faltas .col-obs{width:22%;min-width:150px}
+.rot-dica{text-transform:none;letter-spacing:0;font-weight:500;color:#999}
 .filtro-n{font-weight:700;opacity:.65}
 .sel-situ{width:auto;font-size:.74rem;font-weight:700;padding:5px 8px;border-radius:20px;cursor:pointer}
 .sel-situ.s-cotar{background:#fef3c7;color:var(--warn-txt);border-color:#fde68a}
 .sel-situ.s-cotando{background:#dbeafe;color:#1d4ed8;border-color:#bfdbfe}
 .sel-situ.s-ok{background:#dcfce7;color:var(--good-txt);border-color:#bbf7d0}
 @media (max-width:860px){
-  .falta-campos{grid-template-columns:52px minmax(0,1fr) minmax(0,.6fr);grid-template-areas:"foto cod cod" "foto marca marca" "desc desc desc" "oem oem q" "btn btn btn"}
+  .falta-campos{grid-template-columns:52px minmax(0,1fr) minmax(0,.6fr);grid-template-areas:"foto cod cod" "foto marca marca" "desc desc desc" "oem oem q" "obs obs obs" "btn btn btn"}
   .falta-botao .btn{width:100%}
-  table.faltas .col-desc{width:auto;min-width:0}
+  table.faltas .col-desc,table.faltas .col-obs{width:auto;min-width:0}
   .marcas-check{grid-template-columns:1fr}
   .abas-marcas{flex-wrap:wrap;padding:4px 6px 0}
   .abas-marcas .aba{padding:9px 10px;font-size:.8rem}

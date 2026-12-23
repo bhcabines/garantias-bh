@@ -377,7 +377,7 @@ async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
   wb.creator = 'BH Cabines';
   const ws = wb.addWorksheet('RFQ', { views: [{ state: 'frozen', ySplit: 6 }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
   // [cabeçalho, largura, coluna do fornecedor?]
-  const COL = [['No.', 5], ['Photo', 13], ['Our part code', 16], ['Brand', 15], ['Description', 36], ['OEM / Original code', 22], ['Qty', 8],
+  const COL = [['No.', 5], ['Photo', 13], ['Our part code', 16], ['Brand', 15], ['OEM / Original code', 22], ['Our notes', 34], ['Qty', 8],
     ['Your part code', 18, 1], ['Unit price (USD)', 14, 1], ['Lead time (days)', 12, 1], ['Remarks', 26, 1], ['ref', 4]];
   ws.columns = COL.map(([, w]) => ({ width: w }));
   ws.getColumn(COL.length).hidden = true;   // id da linha, pra ler a resposta depois
@@ -389,7 +389,7 @@ async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
     ['REQUEST FOR QUOTATION', { bold: true, size: 16, color: { argb: LARANJA } }],
     [`From: BH Cabines    ·    Date: ${fD(hoje())}`, { size: 11 }],
     [`To: ${f ? f.nome + (f.contato ? ' – Attn. ' + f.contato : '') : ''}`, { size: 11, bold: !!f }],
-    ['Please fill in the yellow columns: your part code, unit price (USD, FOB), production lead time and remarks. The other cells are locked. Thank you!', { italic: true, size: 10, color: { argb: 'FF666666' } }]
+    ['Please fill in the yellow columns: your part code, unit price (USD, FOB), production lead time and remarks. Please check "Our notes": it tells the exact version we need. The other cells are locked. Thank you!', { italic: true, size: 10, color: { argb: 'FF666666' } }]
   ];
   linhasTopo.forEach(([txt, font], i) => { ws.mergeCells(`A${i + 1}:${ult}${i + 1}`); const c = ws.getCell(`A${i + 1}`); c.value = txt; c.font = font; });
   ws.getRow(1).height = 24;
@@ -420,7 +420,7 @@ async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
     r++;
     for (const x of doBloco) {
     const row = ws.getRow(r);
-    row.values = [++n, '', x.cod || '', MARCA_EN[m], x.desc || '', x.oem || '', N(x.q) || '', '', '', '', '', x.id];
+    row.values = [++n, '', x.cod || '', MARCA_EN[m], x.oem || '', x.obs || '', N(x.q) || '', '', '', '', '', x.id];
     const src = fotoDaFalta(x);
     const ext = (src.match(/^data:image\/(jpeg|png);base64,/) || [])[1];
     row.height = ext ? 62 : 22;
@@ -431,6 +431,7 @@ async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
       // só as colunas amarelas ficam liberadas pro fornecedor escrever; o resto fica travado
       if (dele) { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AMARELO } }; c.protection = { locked: false }; }
     });
+    if (x.obs) row.getCell(6).font = { bold: true, color: { argb: 'FF9A3A06' } };   // observação nossa: destaca
     row.getCell(7).numFmt = '#,##0';
     row.getCell(9).numFmt = '#,##0.00##';
     if (ext) {

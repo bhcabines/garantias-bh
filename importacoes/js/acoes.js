@@ -412,16 +412,16 @@ async function fotoDaPecaNova(blob) {
 const mesmoCodigo = (a, b) => String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase();
 
 async function anotarFalta() {
-  const cod = $('#ftCod').value.trim(), marca = $('#ftMarca').value.trim(), oem = $('#ftOem').value.trim(), q = $('#ftQ').value.trim();
+  const cod = $('#ftCod').value.trim(), marca = $('#ftMarca').value.trim(), oem = $('#ftOem').value.trim(), obs = $('#ftObs').value.trim(), q = $('#ftQ').value.trim();
   const desc = $('#ftDesc').value.trim() || cod;
   if (!desc) { toast('Escreva a descrição (ou o código) da peça'); $('#ftDesc').focus(); return; }
   const dup = cod && FALTAS().find(x => situ(x) !== 'ok' && mesmoCodigo(x.cod, cod));
   if (dup) { toast(`O código ${cod} já está na lista${N(dup.q) ? ' (qtd ' + fQ(N(dup.q)) + ')' : ''}. Mude a quantidade lá.`); $('#ftCod').focus(); return; }
-  const novo = salvar('rfq', { tipo: 'falta', cod, marca, desc, oem, q: q === '' ? '' : N(q), situ: 'cotar', ts: Date.now(), criado: hoje(), pid: UI.fnPid || '', envios: [], cat: 1 });
+  const novo = salvar('rfq', { tipo: 'falta', cod, marca, desc, oem, obs, q: q === '' ? '' : N(q), situ: 'cotar', ts: Date.now(), criado: hoje(), pid: UI.fnPid || '', envios: [], cat: 1 });
   guardarPeca(novo);
   const foto = fotoNova, auto = UI.fnAuto || {};
   const marcaProx = UI.fm || (auto.marca !== undefined ? auto.marcaAntes : marca);
-  UI.fn = { cod: '', marca: marcaProx, desc: '', oem: '', q: '' }; UI.fnPid = ''; UI.fnAuto = {}; UI.fnFoto = ''; fotoNova = '';
+  UI.fn = { cod: '', marca: marcaProx, desc: '', oem: '', obs: '', q: '' }; UI.fnPid = ''; UI.fnAuto = {}; UI.fnFoto = ''; fotoNova = '';
   if (UI.fm && marca !== UI.fm) toast(`Anotada em ${marca} (está em outra aba)`);
   if (UI.ff !== 'todos' && UI.ff !== 'abertos' && UI.ff !== 'cotar') UI.ff = 'abertos';
   render();
@@ -438,8 +438,8 @@ function guardarPeca(x, soSeFaltar) {
   const cod = String(x.cod || '').trim(); if (!cod) return null;
   const id = pecaId(cod), a = S.rfq.find(r => r.id === id);
   if (a && soSeFaltar) return a;
-  const novo = { id, tipo: 'peca', cod, marca: normMarca(x.marca), desc: x.desc || '', oem: x.oem || '', pid: x.pid || (a && a.pid) || '' };
-  if (a && ['cod', 'marca', 'desc', 'oem', 'pid'].every(k => (a[k] || '') === novo[k])) return a;
+  const novo = { id, tipo: 'peca', cod, marca: normMarca(x.marca), desc: x.desc || '', oem: x.oem || '', obs: x.obs || '', pid: x.pid || (a && a.pid) || '' };
+  if (a && ['cod', 'marca', 'desc', 'oem', 'obs', 'pid'].every(k => (a[k] || '') === novo[k])) return a;
   return salvar('rfq', novo);
 }
 function apagarPeca(cod) {
@@ -474,9 +474,9 @@ async function catalogarPecas() {
 function completarPeloCodigo(cod) {
   const pc = pecaDe(cod);
   const p = cod ? S.produtos.find(p => mesmoCodigo(p.sku, cod) || mesmoCodigo(p.codForn, cod)) : null;
-  const fonte = pc ? { desc: pc.desc || '', oem: pc.oem || '', marca: normMarca(pc.marca) } : p ? { desc: p.nome || '', oem: p.oem || '' } : {};
+  const fonte = pc ? { desc: pc.desc || '', oem: pc.oem || '', obs: pc.obs || '', marca: normMarca(pc.marca) } : p ? { desc: p.nome || '', oem: p.oem || '' } : {};
   const auto = UI.fnAuto || (UI.fnAuto = {});
-  [['desc', '#ftDesc'], ['oem', '#ftOem']].forEach(([k, sel]) => {
+  [['desc', '#ftDesc'], ['oem', '#ftOem'], ['obs', '#ftObs']].forEach(([k, sel]) => {
     const el = $(sel); if (!el) return;
     const meu = auto[k] !== undefined && el.value === auto[k];
     if (fonte[k] && (!el.value.trim() || meu)) { el.value = fonte[k]; auto[k] = fonte[k]; UI.fn[k] = fonte[k]; }
@@ -574,7 +574,7 @@ function formPlanilhaCotacao() {
         { k: 'quais', l: 'Quais peças', t: 'select', o: [['cotar', `Só as “A cotar” (${g0.aCotar.length})`], ['abertos', `Todas em aberto (${g0.abertas.length})`]], v: g0.aCotar.length ? 'cotar' : 'abertos' }
       ], {}) +
       `<label class="check inteiro"><input type="checkbox" name="marcar" checked> Depois de gerar, marcar essas peças como “Em cotação”</label>
-      <p class="dica inteiro">A planilha sai em inglês, numa folha só, separada em blocos por marca (cada bloco com o nome da marca em cima). Cada peça vai com foto, código, marca, descrição, código original e quantidade. As colunas amarelas são pro fornecedor preencher: o código dele, preço unitário (US$), prazo e observações. O resto da planilha vai travado (senha pra destravar: BHCabines).</p>`,
+      <p class="dica inteiro">A planilha sai em inglês, numa folha só, separada em blocos por marca (cada bloco com o nome da marca em cima). Cada peça vai com foto, código, marca, código original, a observação pro fornecedor e quantidade (a descrição em português não vai). As colunas amarelas são pro fornecedor preencher: o código dele, preço unitário (US$), prazo e observações. O resto da planilha vai travado (senha pra destravar: BHCabines).</p>`,
     salvar: async (fd, b) => {
       const sel = ms.filter(m => fd['mc_' + m]);
       if (!sel.length) throw new Error('Marque pelo menos uma marca.');
@@ -905,7 +905,7 @@ document.addEventListener('change', e => {
     if (k === 'desc' && !v) { t.value = x.desc || ''; toast('A descrição não pode ficar vazia'); return; }
     if (k === 'cod' && v && FALTAS().some(o => o.id !== x.id && situ(o) !== 'ok' && mesmoCodigo(o.cod, v))) toast('Atenção: o código ' + v + ' aparece em outra linha da lista');
     const novo = salvar('rfq', { ...x, [k]: v });
-    if (['cod', 'marca', 'desc', 'oem'].includes(k)) {
+    if (['cod', 'marca', 'desc', 'oem', 'obs'].includes(k)) {
       guardarPeca(novo);
       // código corrigido: a foto acompanha
       if (k === 'cod' && v && String(x.cod || '').trim() && FOTOS[pecaId(x.cod)] && !FOTOS[pecaId(v)] && servidorPronto) salvarFotos([{ id: pecaId(v), foto: FOTOS[pecaId(x.cod)] }]).then(renderSeguro).catch(() => {});

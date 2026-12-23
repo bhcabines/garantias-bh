@@ -18,7 +18,7 @@ const UI = {
   ff: 'abertos',       // filtro da lista de faltantes
   fq: '',              // busca na lista de faltantes
   fm: '',              // aba de marca da pré-cotação ('' = todas) — também é a marca de quem for anotado
-  fn: { cod: '', marca: '', desc: '', oem: '', q: '' },   // peça faltante sendo anotada
+  fn: { cod: '', marca: '', desc: '', oem: '', obs: '', q: '' },   // peça faltante sendo anotada
   fnPid: ''            // produto já cadastrado com o mesmo código (traz a foto)
 };
 let fotoNova = '';     // foto da peça faltante sendo anotada (ainda sem linha)
@@ -162,7 +162,7 @@ function faltasFiltradas() {
   return FALTAS()
     .filter(x => UI.ff === 'todos' || (UI.ff === 'abertos' ? situ(x) !== 'ok' : situ(x) === UI.ff))
     .filter(x => daMarca(x, UI.fm))
-    .filter(x => { const t = [x.cod, marcaDe(x), x.desc, x.oem].join(' ').toLowerCase() + ' ' + normO(x.oem).toLowerCase(); return toks.every(k => t.includes(k)); })
+    .filter(x => { const t = [x.cod, marcaDe(x), x.desc, x.oem, x.obs].join(' ').toLowerCase() + ' ' + normO(x.oem).toLowerCase(); return toks.every(k => t.includes(k)); })
     .sort((a, b) => (a.ts || 0) - (b.ts || 0));
 }
 
@@ -175,6 +175,7 @@ function linhaFalta(x) {
     <td data-l="Marca"><select class="tbl-input marca" data-ft="marca" data-id="${id}" aria-label="Marca">${opcoesMarca(marcaDe(x))}</select></td>
     <td data-l="Descrição" class="col-desc"><input class="tbl-input txt" data-ft="desc" data-id="${id}" value="${esc(x.desc || '')}" aria-label="Descrição"></td>
     <td data-l="Código original"><input class="tbl-input cod" data-ft="oem" data-id="${id}" value="${esc(x.oem || '')}" aria-label="Código original"></td>
+    <td data-l="Obs. p/ fornecedor" class="col-obs"><input class="tbl-input txt" data-ft="obs" data-id="${id}" value="${esc(x.obs || '')}" placeholder="—" aria-label="Observação para o fornecedor"></td>
     <td data-l="Qtd" class="tr"><input class="tbl-input curto" data-ft="q" data-id="${id}" value="${x.q === '' || x.q == null ? '' : esc(fQ(N(x.q)))}" inputmode="decimal" aria-label="Quantidade a cotar"></td>
     <td data-l="Situação"><select class="sel-situ s-${s}" data-ft="situ" data-id="${id}" aria-label="Situação">${SITU.map(([k, l]) => `<option value="${k}" ${k === s ? 'selected' : ''}>${l}</option>`).join('')}</select>${env ? `<span class="td-sub">enviada a ${env}</span>` : ''}</td>
     <td><button class="icon-btn" data-a="ftDel" data-id="${id}" title="Apagar da lista" aria-label="Apagar da lista">✕</button></td>
@@ -199,17 +200,18 @@ function vFaltantes() {
       <div class="field falta-marca"><label for="ftMarca">Marca</label><select id="ftMarca" name="marca">${opcoesMarca(marcaNova)}</select></div>
       <div class="field falta-desc"><label for="ftDesc">Descrição *</label><input id="ftDesc" name="desc" value="${esc(fn.desc)}"></div>
       <div class="field falta-oem"><label for="ftOem">Código original</label><input id="ftOem" name="oem" value="${esc(fn.oem)}"></div>
+      <div class="field falta-obs"><label for="ftObs">Observação p/ fornecedor <span class="rot-dica">· vai na planilha, escreva em inglês</span></label><input id="ftObs" name="obs" placeholder="ex.: electric, with defroster" value="${esc(fn.obs || '')}"></div>
       <div class="field falta-q"><label for="ftQ">Qtd a cotar</label><input id="ftQ" name="q" inputmode="decimal" value="${esc(fn.q)}"></div>
       <div class="field falta-botao"><button class="btn bo" type="submit">+ Adicionar</button></div>
     </div>
-    <p class="dica" style="margin-top:10px">Enter adiciona e o cursor volta pro código, pronto pra próxima peça. A marca vem da aba escolhida lá em cima. Foto: clique no quadrinho ou copie a imagem e cole aqui (Ctrl+V). Código que já foi anotado antes (ou que está em Produtos) preenche o resto sozinho: marca, descrição, original e foto.</p>
+    <p class="dica" style="margin-top:10px">Enter adiciona e o cursor volta pro código, pronto pra próxima peça. A marca vem da aba escolhida lá em cima. Foto: clique no quadrinho ou copie a imagem e cole aqui (Ctrl+V). Código que já foi anotado antes (ou que está em Produtos) preenche o resto sozinho: marca, descrição, original, observação e foto. A descrição fica só aqui (não vai na planilha do fornecedor); o que ele precisa saber vai na observação.</p>
   </form>
   <div class="card">
     <div class="btn-row-h" style="justify-content:space-between;margin-bottom:12px">
       <div class="filtros">${filtros.map(([k, l, c]) => `<button class="filtro" data-a="filtroFalta" data-id="${k}" aria-pressed="${UI.ff === k}">${l} <span class="filtro-n">${c}</span></button>`).join('')}</div>
       <input type="search" id="buscaFaltas" class="busca" placeholder="Procurar código, descrição, original…" value="${esc(UI.fq)}">
     </div>
-    ${lista.length ? `<div class="table-wrap"><table class="fichas faltas"><thead><tr><th>Foto</th><th>Código da peça</th><th>Marca</th><th>Descrição</th><th>Código original</th><th class="tr">Qtd</th><th>Situação</th><th></th></tr></thead><tbody>${lista.map(linhaFalta).join('')}</tbody></table></div>
+    ${lista.length ? `<div class="table-wrap"><table class="fichas faltas"><thead><tr><th>Foto</th><th>Código da peça</th><th>Marca</th><th>Descrição</th><th>Código original</th><th>Obs. p/ fornecedor</th><th class="tr">Qtd</th><th>Situação</th><th></th></tr></thead><tbody>${lista.map(linhaFalta).join('')}</tbody></table></div>
       <p class="dica" style="margin-top:8px">Mude direto na tabela: grava sozinho ao sair do campo. Pra pôr foto numa linha, clique no quadrinho dela ou ponha o cursor na linha e cole (Ctrl+V).</p>`
       : `<div class="vazio">${todas.length ? (UI.fm ? 'Nenhuma peça ' + esc(UI.fm) + ' neste filtro.' : 'Nenhuma peça neste filtro.') : 'Nenhuma peça anotada ainda. Escolha a marca na aba e use o quadro acima: código, descrição, código original e quantidade.'}</div>`}
   </div>`;
