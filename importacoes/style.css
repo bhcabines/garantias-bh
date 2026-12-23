@@ -302,8 +302,14 @@ pre.texto{white-space:pre-wrap;font:.8rem/1.55 ui-monospace,Consolas,Menlo,monos
 .tbl-input.txt{width:100%;min-width:90px;text-align:left}
 .tbl-input.cod{width:112px;text-align:left}
 .tbl-input.marca{width:150px;text-align:left}
-.faltas-busca{flex-wrap:nowrap}
-.faltas-busca .busca{width:240px}
+.marcas-check{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;border:1px solid var(--border);border-radius:10px;padding:2px 10px}
+.marcas-check .check{border-bottom:1px solid #f0efed}
+.marcas-check .check .filtro-n{margin-left:auto;font-size:.76rem}
+.link-btn{display:block;margin-left:auto;background:none;border:0;padding:6px 2px 0;color:var(--orange);font:inherit;font-size:.8rem;font-weight:600;cursor:pointer}
+.abas-marcas{background:var(--white);border:1px solid var(--border);border-radius:14px;padding:4px 10px 0}
+.abas-marcas .aba{font-size:.88rem;padding:12px 18px}
+select.tbl-input.marca{padding:6px 8px}
+#buscaFaltas{max-width:280px}
 table.faltas .col-desc{width:45%;min-width:260px}
 .filtro-n{font-weight:700;opacity:.65}
 .sel-situ{width:auto;font-size:.74rem;font-weight:700;padding:5px 8px;border-radius:20px;cursor:pointer}
@@ -314,7 +320,9 @@ table.faltas .col-desc{width:45%;min-width:260px}
   .falta-campos{grid-template-columns:52px minmax(0,1fr) minmax(0,.6fr);grid-template-areas:"foto cod cod" "foto marca marca" "desc desc desc" "oem oem q" "btn btn btn"}
   .falta-botao .btn{width:100%}
   table.faltas .col-desc{width:auto;min-width:0}
-  .faltas-busca{flex-wrap:wrap;width:100%}
-  .faltas-busca .busca{width:100%}
+  .marcas-check{grid-template-columns:1fr}
+  .abas-marcas{flex-wrap:wrap;padding:4px 6px 0}
+  .abas-marcas .aba{padding:9px 10px;font-size:.8rem}
+  #buscaFaltas{max-width:none}
   table.faltas td .tbl-input.txt,table.faltas td .tbl-input.cod,table.faltas td .tbl-input.marca{width:62%;min-width:0}
 }

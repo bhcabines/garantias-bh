@@ -365,13 +365,17 @@ function baixarArquivo(blob, nome) {
 
 const tamanhoImagem = src => new Promise(ok => { const i = new Image(); i.onload = () => ok({ w: i.naturalWidth, h: i.naturalHeight }); i.onerror = () => ok(null); i.src = src; });
 
-async function baixarPlanilhaCotacao(linhas, f) {
+// Nome da marca em inglês, pra planilha que vai ao fornecedor.
+const MARCA_EN = { MB: 'Mercedes-Benz', Volvo: 'Volvo', Scania: 'Scania', Daf: 'DAF', Iveco: 'Iveco', Diversos: 'Various' };
+const TITULO_MARCA = m => m === 'Diversos' ? 'OTHER BRANDS (VARIOUS)' : MARCA_EN[m].toUpperCase() + ' PARTS';
+
+async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
   const EJ = await loadExcelJS();
   const wb = new EJ.Workbook();
   wb.creator = 'BH Cabines';
   const ws = wb.addWorksheet('RFQ', { views: [{ state: 'frozen', ySplit: 6 }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
   // [cabeçalho, largura, coluna do fornecedor?]
-  const COL = [['No.', 5], ['Photo', 13], ['Our part code', 16], ['Brand', 13], ['Description', 36], ['OEM / Original code', 22], ['Qty', 8],
+  const COL = [['No.', 5], ['Photo', 13], ['Our part code', 16], ['Brand', 15], ['Description', 36], ['OEM / Original code', 22], ['Qty', 8],
     ['Your part code', 18, 1], ['Unit price (USD)', 14, 1], ['MOQ', 9, 1], ['Lead time (days)', 12, 1], ['Remarks', 26, 1], ['ref', 4]];
   ws.columns = COL.map(([, w]) => ({ width: w }));
   ws.getColumn(COL.length).hidden = true;   // id da linha, pra ler a resposta depois
@@ -399,9 +403,22 @@ async function baixarPlanilhaCotacao(linhas, f) {
   });
   cab.height = 30;
 
-  for (let i = 0; i < linhas.length; i++) {
-    const x = linhas[i], r = 7 + i, row = ws.getRow(r);
-    row.values = [i + 1, '', x.cod || '', marcaDe(x), x.desc || '', x.oem || '', N(x.q) || '', '', '', '', '', '', x.id];
+  // Uma folha só, dividida em blocos: cada marca com uma faixa de título em cima das peças dela.
+  const blocos = MARCAS.map(m => [m, linhas.filter(x => marcaDe(x) === m)]).filter(([, l]) => l.length);
+  let r = 7, n = 0;
+  for (const [m, doBloco] of blocos) {
+    ws.mergeCells(`A${r}:${ult}${r}`);
+    const t = ws.getCell(`A${r}`);
+    t.value = `${TITULO_MARCA(m)}   ·   ${doBloco.length} ${doBloco.length === 1 ? 'item' : 'items'}`;
+    t.font = { bold: true, size: 12, color: { argb: 'FF9A3A06' } };
+    t.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDE3D3' } };
+    t.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+    t.border = borda;
+    ws.getRow(r).height = 24;
+    r++;
+    for (const x of doBloco) {
+    const row = ws.getRow(r);
+    row.values = [++n, '', x.cod || '', MARCA_EN[m], x.desc || '', x.oem || '', N(x.q) || '', '', '', '', '', '', x.id];
     const src = FOTOS[x.id] || (x.pid && FOTOS[x.pid]) || '';
     const ext = (src.match(/^data:image\/(jpeg|png);base64,/) || [])[1];
     row.height = ext ? 62 : 22;
@@ -420,8 +437,10 @@ async function baixarPlanilhaCotacao(linhas, f) {
       const img = wb.addImage({ base64: src, extension: ext });
       ws.addImage(img, { tl: { col: 1 + (96 - w) / 2 / 96, row: r - 1 + (83 - h) / 2 / 83 }, ext: { width: w, height: h }, editAs: 'oneCell' });
     }
+    r++;
+    }
   }
-  const nome = ['Cotacao', f ? (f.apelido || f.nome) : 'faltantes', hoje()].join('_').replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx';
+  const nome = ['Cotacao', f ? (f.apelido || f.nome) : 'precotacao', ...(marcasNoNome ? [marcasNoNome.join('-')] : []), hoje()].join('_').replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx';
   const buf = await wb.xlsx.writeBuffer();
   baixarArquivo(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nome);
   return nome;
