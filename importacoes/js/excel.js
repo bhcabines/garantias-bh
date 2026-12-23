@@ -377,7 +377,7 @@ async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
   wb.creator = 'BH Cabines';
   const ws = wb.addWorksheet('RFQ', { views: [{ state: 'frozen', ySplit: 6 }], pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 } });
   // [cabeçalho, largura, coluna do fornecedor?]
-  const COL = [['No.', 5], ['Photo', 13], ['Our part code', 16], ['Brand', 15], ['OEM / Original code', 22], ['Our notes', 34], ['Qty', 8],
+  const COL = [['No.', 5], ['Photo', 13], ['Our part code', 16], ['Brand', 17], ['OEM / Original code', 22], ['Our notes', 34], ['Qty', 8],
     ['Your part code', 18, 1], ['Unit price (USD)', 14, 1], ['Lead time (days)', 12, 1], ['Remarks', 26, 1], ['ref', 4]];
   ws.columns = COL.map(([, w]) => ({ width: w }));
   ws.getColumn(COL.length).hidden = true;   // id da linha, pra ler a resposta depois
@@ -420,18 +420,21 @@ async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
     r++;
     for (const x of doBloco) {
     const row = ws.getRow(r);
-    row.values = [++n, '', x.cod || '', MARCA_EN[m], x.oem || '', x.obs || '', N(x.q) || '', '', '', '', '', x.id];
+    const M = v => String(v || '').toUpperCase();   // na planilha do fornecedor sai tudo em maiúsculo
+    row.values = [++n, '', M(x.cod), M(MARCA_EN[m]), M(x.oem), M(x.obs), N(x.q) || '', '', '', '', '', x.id];
     const src = fotoDaFalta(x);
     const ext = (src.match(/^data:image\/(jpeg|png);base64,/) || [])[1];
     row.height = ext ? 62 : 22;
     COL.forEach(([, , dele], j) => {
       const c = row.getCell(j + 1);
       c.border = borda;
-      c.alignment = { vertical: 'middle', wrapText: true, horizontal: j === 0 || j === 6 ? 'center' : 'left' };
+      c.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
       // só as colunas amarelas ficam liberadas pro fornecedor escrever; o resto fica travado
       if (dele) { c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AMARELO } }; c.protection = { locked: false }; }
     });
-    if (x.obs) row.getCell(6).font = { bold: true, color: { argb: 'FF9A3A06' } };   // observação nossa: destaca
+    // observação nossa: célula em vermelho fraco pra chamar atenção
+    row.getCell(6).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDE0E0' } };
+    row.getCell(6).font = { bold: true, color: { argb: 'FFB91C1C' } };
     row.getCell(7).numFmt = '#,##0';
     row.getCell(9).numFmt = '#,##0.00##';
     if (ext) {
