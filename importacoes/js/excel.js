@@ -371,7 +371,8 @@ const MARCA_EN = { MB: 'Mercedes-Benz', Volvo: 'Volvo', Scania: 'Scania', Daf: '
 const SENHA_PLANILHA = 'BHCabines';
 const TITULO_MARCA = m => m === 'Diversos' ? 'OTHER BRANDS (VARIOUS)' : MARCA_EN[m].toUpperCase() + ' PARTS';
 
-async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
+// Planilha genérica: serve pra mandar a vários fornecedores (não leva o nome de nenhum).
+async function baixarPlanilhaCotacao(linhas, marcasNoNome) {
   const EJ = await loadExcelJS();
   const wb = new EJ.Workbook();
   wb.creator = 'BH Cabines';
@@ -388,10 +389,10 @@ async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
   const linhasTopo = [
     ['REQUEST FOR QUOTATION', { bold: true, size: 16, color: { argb: LARANJA } }],
     [`From: BH Cabines    ·    Date: ${fD(hoje())}`, { size: 11 }],
-    [`To: ${f ? f.nome + (f.contato ? ' – Attn. ' + f.contato : '') : ''}`, { size: 11, bold: !!f }],
+    null,
     ['Please fill in the yellow columns: your part code, unit price (USD, FOB), production lead time and remarks. Please check "Our notes": it tells the exact version we need. The other cells are locked. Thank you!', { italic: true, size: 10, color: { argb: 'FF666666' } }]
   ];
-  linhasTopo.forEach(([txt, font], i) => { ws.mergeCells(`A${i + 1}:${ult}${i + 1}`); const c = ws.getCell(`A${i + 1}`); c.value = txt; c.font = font; });
+  linhasTopo.forEach((l, i) => { if (!l) return; const [txt, font] = l; ws.mergeCells(`A${i + 1}:${ult}${i + 1}`); const c = ws.getCell(`A${i + 1}`); c.value = txt; c.font = font; });
   ws.getRow(1).height = 24;
 
   const cab = ws.getRow(6);
@@ -449,7 +450,7 @@ async function baixarPlanilhaCotacao(linhas, f, marcasNoNome) {
   }
   // Trava a folha: o fornecedor só escreve nas colunas amarelas (pode alargar coluna/linha pra ler).
   await ws.protect(SENHA_PLANILHA, { selectLockedCells: true, selectUnlockedCells: true, formatColumns: true, formatRows: true, spinCount: 1000 });
-  const nome = ['Cotacao', f ? (f.apelido || f.nome) : 'precotacao', ...(marcasNoNome ? [marcasNoNome.join('-')] : []), hoje()].join('_').replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx';
+  const nome = ['Cotacao', 'BH_Cabines', ...(marcasNoNome ? [marcasNoNome.join('-')] : []), hoje()].join('_').replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx';
   const buf = await wb.xlsx.writeBuffer();
   baixarArquivo(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nome);
   return nome;

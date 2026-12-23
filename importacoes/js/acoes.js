@@ -561,35 +561,34 @@ function formPlanilhaCotacao() {
   const grupos = sel => { const abertas = todasAbertas.filter(x => sel.includes(marcaDe(x))); return { abertas, aCotar: abertas.filter(x => situ(x) === 'cotar') }; };
   const g0 = grupos(iniciais);
   const nCotar = m => todasAbertas.filter(x => daMarca(x, m) && situ(x) === 'cotar').length;
+  const fs_ = S.fornecedores.slice().sort((a, b) => String(a.apelido || a.nome).localeCompare(String(b.apelido || b.nome), 'pt-BR'));
   modal({
     titulo: 'Planilha de cotação',
     botao: 'Gerar planilha',
-    html: campos([
-      { k: 'fornecedorId', l: 'Para qual fornecedor?', t: 'select', o: [['', 'Nenhum (sem nome do fornecedor)'], ...opcoesFornecedores().slice(1)] }
-    ], {}) +
-      `<div class="field inteiro"><span class="rotulo">Marcas que vão na planilha</span>
+    html: `<div class="field inteiro"><span class="rotulo">Marcas que vão na planilha</span>
         <div class="marcas-check">${ms.map(m => `<label class="check"><input type="checkbox" name="mc_${m}" ${iniciais.includes(m) ? 'checked' : ''}> <b>${m}</b> <span class="filtro-n">${nCotar(m)} a cotar · ${todasAbertas.filter(x => daMarca(x, m)).length} em aberto</span></label>`).join('')}</div>
         ${ms.length > 1 ? '<button type="button" class="link-btn" id="mcTodas">Marcar todas</button>' : ''}</div>` +
       campos([
         { k: 'quais', l: 'Quais peças', t: 'select', o: [['cotar', `Só as “A cotar” (${g0.aCotar.length})`], ['abertos', `Todas em aberto (${g0.abertas.length})`]], v: g0.aCotar.length ? 'cotar' : 'abertos' }
       ], {}) +
+      (fs_.length ? `<div class="field inteiro"><span class="rotulo">Vai pra quais fornecedores? <span class="rot-dica">· só pra registrar aqui; o nome não sai na planilha</span></span>
+        <div class="marcas-check">${fs_.map(f => `<label class="check"><input type="checkbox" name="fo_${esc(f.id)}"> ${esc(f.apelido || f.nome)}</label>`).join('')}</div></div>` : '') +
       `<label class="check inteiro"><input type="checkbox" name="marcar" checked> Depois de gerar, marcar essas peças como “Em cotação”</label>
-      <p class="dica inteiro">A planilha sai em inglês, numa folha só, separada em blocos por marca (cada bloco com o nome da marca em cima). Cada peça vai com foto, código, marca, código original, a observação pro fornecedor e quantidade (a descrição em português não vai). As colunas amarelas são pro fornecedor preencher: o código dele, preço unitário (US$), prazo e observações. O resto da planilha vai travado (senha pra destravar: BHCabines).</p>`,
+      <p class="dica inteiro">A planilha é genérica (sem o nome do fornecedor), pra mandar a quantos quiser. Sai em inglês, numa folha só, separada em blocos por marca (cada bloco com o nome da marca em cima). Cada peça vai com foto, código, marca, código original, a observação pro fornecedor e quantidade (a descrição em português não vai). As colunas amarelas são pro fornecedor preencher: o código dele, preço unitário (US$), prazo e observações. O resto da planilha vai travado (senha pra destravar: BHCabines).</p>`,
     salvar: async (fd, b) => {
       const sel = ms.filter(m => fd['mc_' + m]);
       if (!sel.length) throw new Error('Marque pelo menos uma marca.');
       const g = grupos(sel), linhas = fd.quais === 'cotar' ? g.aCotar : g.abertas;
       if (!linhas.length) throw new Error(fd.quais === 'cotar' ? 'Nenhuma peça “A cotar” nessas marcas. Escolha “Todas em aberto”.' : 'Nenhuma peça em aberto nessas marcas.');
       b.textContent = 'Montando a planilha…';
-      const f = F(fd.fornecedorId);
-      await baixarPlanilhaCotacao(linhas, f, sel.length < ms.length ? sel : null);
+      const para = fs_.filter(f => fd['fo_' + f.id]);
+      await baixarPlanilhaCotacao(linhas, sel.length < ms.length ? sel : null);
       if (fd.marcar) linhas.forEach(x => {
         const a = S.rfq.find(r => r.id === x.id); if (!a) return;
-        const envios = (a.envios || []).filter(e => e.f !== fd.fornecedorId);
-        if (fd.fornecedorId) envios.push({ f: fd.fornecedorId, d: hoje() });
+        const envios = (a.envios || []).filter(e => !para.some(f => f.id === e.f)).concat(para.map(f => ({ f: f.id, d: hoje() })));
         salvar('rfq', { ...a, situ: a.situ === 'ok' ? 'ok' : 'cotando', envios });
       });
-      toast(`Planilha com ${plural(linhas.length, 'peça', 'peças')} (${sel.join(', ')}) baixada${f ? ' para ' + (f.apelido || f.nome) : ''}`);
+      toast(`Planilha com ${plural(linhas.length, 'peça', 'peças')} (${sel.join(', ')}) baixada${para.length && fd.marcar ? ' · registrada pra ' + para.map(f => f.apelido || f.nome).join(', ') : ''}`);
       render();
     }
   });
@@ -598,10 +597,10 @@ function formPlanilhaCotacao() {
     const g = grupos(ms.filter(m => $(`#mform [name="mc_${m}"]`).checked)), q = $('#f_quais');
     q.options[0].textContent = `Só as “A cotar” (${g.aCotar.length})`;
     q.options[1].textContent = `Todas em aberto (${g.abertas.length})`;
-    const bt = $('#mcTodas'); if (bt) bt.textContent = [...document.querySelectorAll('#mform .marcas-check input')].every(c => c.checked) ? 'Desmarcar todas' : 'Marcar todas';
+    const bt = $('#mcTodas'); if (bt) bt.textContent = [...document.querySelectorAll('#mform [name^="mc_"]')].every(c => c.checked) ? 'Desmarcar todas' : 'Marcar todas';
   };
   $('#mform .marcas-check').addEventListener('change', atualizar); atualizar();
-  const bt = $('#mcTodas'); if (bt) bt.addEventListener('click', () => { const cs = [...document.querySelectorAll('#mform .marcas-check input')], tudo = cs.every(c => c.checked); cs.forEach(c => { c.checked = !tudo; }); atualizar(); });
+  const bt = $('#mcTodas'); if (bt) bt.addEventListener('click', () => { const cs = [...document.querySelectorAll('#mform [name^="mc_"]')], tudo = cs.every(c => c.checked); cs.forEach(c => { c.checked = !tudo; }); atualizar(); });
 }
 
 /* ---------- Lista de cotação antiga (por fornecedor) ---------- */
