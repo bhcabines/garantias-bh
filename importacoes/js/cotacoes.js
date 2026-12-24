@@ -9,7 +9,14 @@
 const COTS = () => S.rfq.filter(x => x.tipo === 'cot').sort((a, b) => (b.num || 0) - (a.num || 0));
 const RESPS = cid => S.rfq.filter(x => x.tipo === 'resp' && x.cot === cid);
 const rfqNum = n => 'BHC-' + String(N(n)).padStart(4, '0');   // número da cotação: BHC-0001, BHC-0002…
-const proxNumCotacao = () => COTS().reduce((m, c) => Math.max(m, N(c.num)), 0) + 1;
+// O maior número já usado fica guardado à parte: excluir uma cotação não libera o número dela
+// (uma planilha antiga devolvida pelo fornecedor nunca cai numa cotação nova com o mesmo número).
+const SEQ_COT = 'seq_cotacao';
+const proxNumCotacao = () => COTS().reduce((m, c) => Math.max(m, N(c.num)), N((S.rfq.find(x => x.id === SEQ_COT) || {}).n)) + 1;
+function firmarNumero(num) {
+  const a = S.rfq.find(x => x.id === SEQ_COT);
+  if (!a || N(a.n) < N(num)) salvar('rfq', { id: SEQ_COT, tipo: 'seq', n: N(num) });
+}
 const fPreco = p => 'US$ ' + N(p).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
 function novaCotacao(linhas, marcas) {
@@ -226,9 +233,9 @@ function vCotacoes() {
   return `${topo('Cotações', 'Cada planilha gerada na Pré-cotação ganha um número (BHC-0001, BHC-0002…). Quando o fornecedor devolver preenchida, suba aqui: o sistema acha a cotação pelo número e compara os preços.', '<button class="btn bo" data-a="cotSubir">⬆ Subir planilhas dos fornecedores</button>')}
   <div class="zona-planilhas" id="zonaPlanilhas" data-a="cotSubir"><b>Arraste aqui as planilhas devolvidas pelos fornecedores</b><span>pode ser várias de uma vez · ou clique pra escolher</span></div>
   <div class="card">
-    ${cots.length ? `<div class="table-wrap"><table class="fichas"><thead><tr><th>Cotação</th><th>Gerada em</th><th>Marcas</th><th class="tr">Peças</th><th>Respostas</th><th class="tr">Melhor total</th></tr></thead><tbody>${cots.map(c => {
+    ${cots.length ? `<div class="table-wrap"><table class="fichas"><thead><tr><th>Cotação</th><th>Gerada em</th><th>Marcas</th><th class="tr">Peças</th><th>Respostas</th><th class="tr">Melhor total</th><th></th></tr></thead><tbody>${cots.map(c => {
       const cmp = compararCotacao(c);
-      return `<tr class="clicavel" data-a="cotAbrir" data-id="${esc(c.id)}"><td data-l="Cotação"><b>${rfqNum(c.num)}</b></td><td data-l="Gerada em">${fD(c.criado)}</td><td data-l="Marcas">${esc((c.marcas || []).join(', ') || '—')}</td><td data-l="Peças" class="tr">${c.itens.length}</td><td data-l="Respostas">${cmp.resps.length ? cmp.resps.map(r => `<span class="chip">${esc(fcurto(r.f))}</span>`).join(' ') : '<span class="td-sub">nenhuma ainda</span>'}</td><td data-l="Melhor total" class="tr">${cmp.total ? fU(cmp.total) : '—'}</td></tr>`;
+      return `<tr class="clicavel" data-a="cotAbrir" data-id="${esc(c.id)}"><td data-l="Cotação"><b>${rfqNum(c.num)}</b></td><td data-l="Gerada em">${fD(c.criado)}</td><td data-l="Marcas">${esc((c.marcas || []).join(', ') || '—')}</td><td data-l="Peças" class="tr">${c.itens.length}</td><td data-l="Respostas">${cmp.resps.length ? cmp.resps.map(r => `<span class="chip">${esc(fcurto(r.f))}</span>`).join(' ') : '<span class="td-sub">nenhuma ainda</span>'}</td><td data-l="Melhor total" class="tr">${cmp.total ? fU(cmp.total) : '—'}</td><td class="tc"><button class="icon-btn" data-a="cotDel" data-id="${esc(c.id)}" title="Excluir esta cotação" aria-label="Excluir a cotação ${rfqNum(c.num)}">✕</button></td></tr>`;
     }).join('')}</tbody></table></div>`
     : '<div class="vazio">Nenhuma cotação ainda. Gere a planilha na <a href="#precotacao">Pré-cotação</a>: ela já sai com o número da cotação.</div>'}
   </div>`;
@@ -301,13 +308,27 @@ const A_COT = {
   cotAuto: v => { const [cid, iid] = v.split('|'), c = S.rfq.find(x => x.id === cid); if (!c) return; const escolha = { ...(c.escolha || {}) }; delete escolha[iid]; salvar('rfq', { ...c, escolha }); render(); },
   cotDelResp: id => { const r = S.rfq.find(x => x.id === id); if (!r) return; confirmar('Tirar esta resposta?', `Os preços de <b>${esc(fcurto(r.f))}</b> saem desta cotação. Dá pra subir a planilha de novo depois.`, 'Tirar', async () => { excluir('rfq', id); render(); }); },
   cotDel: id => {
-    const c = S.rfq.find(x => x.id === id); if (!c) return;
-    const outras = COTS().filter(o => o.id !== c.id);
-    const n = linhasDaCotacao(c).filter(x => situ(x) !== 'ok' && !outras.some(o => (o.itens || []).some(it => it.id === x.id))).length;
-    confirmar('Excluir a cotação ' + rfqNum(c.num) + '?', 'A cotação e as respostas dos fornecedores serão apagadas.' +
-      (n ? ` ${n === 1 ? 'A peça dela volta' : 'As ' + n + ' peças dela voltam'} pra <b>A cotar</b> na pré-cotação, sem o número ${rfqNum(c.num)}.` : ''), 'Excluir', async () => {
-      desvincularCotacao(c);
-      RESPS(id).forEach(r => excluir('rfq', r.id)); excluir('rfq', id); UI.cot = null; render();
+    const c = S.rfq.find(x => x.id === id && x.tipo === 'cot'); if (!c) return;
+    const num = rfqNum(c.num), ids = new Set((c.itens || []).map(it => it.id));
+    const naLista = FALTAS().filter(x => ids.has(x.id));
+    const apagarCotacao = () => { firmarNumero(c.num); RESPS(id).forEach(r => excluir('rfq', r.id)); excluir('rfq', id); UI.cot = null; render(); };
+    if (!naLista.length) { confirmar('Excluir a cotação ' + num + '?', 'A cotação e as respostas dos fornecedores serão apagadas. As peças dela já não estão na pré-cotação.', 'Excluir', async () => apagarCotacao()); return; }
+    const pc = plural(naLista.length, 'peça', 'peças');
+    modal({
+      titulo: 'Excluir a cotação ' + num + '?', botao: 'Continuar', semFoco: true,
+      html: `<p class="inteiro" style="font-size:.88rem;line-height:1.5">A cotação e as respostas dos fornecedores serão apagadas. Esta cotação tem <b>${pc}</b> na pré-cotação.</p>
+        <div class="field inteiro"><span class="rotulo">Deseja excluir as peças também da pré-cotação?</span>
+        <div class="opcoes-forn">
+          <label class="check"><input type="radio" name="pecas" value="manter" checked> <span><b>Não</b>, manter na pré-cotação</span> <span class="filtro-n">voltam pra “A cotar” e saem da ${num}</span></label>
+          <label class="check"><input type="radio" name="pecas" value="apagar"> <span><b>Sim</b>, excluir as peças da pré-cotação também</span></label>
+        </div></div>`,
+      salvar: async fd => {
+        if (fd.pecas !== 'apagar') { desvincularCotacao(c); apagarCotacao(); toast(num + ' excluída · ' + pc + ' de volta pra A cotar'); return; }
+        confirmar('Excluir também as peças?', `Você excluirá as peças de futuras cotações.<br><br>${pc} da ${num} ${naLista.length === 1 ? 'sai' : 'saem'} da pré-cotação. As informações salvas de cada código continuam guardadas pra preencher sozinho se você anotar de novo.`, 'OK', async () => {
+          naLista.forEach(x => excluirFalta(x.id)); apagarCotacao(); toast(num + ' excluída junto com ' + pc);
+        });
+        return false;   // a segunda janela já está aberta no lugar desta
+      }
     });
   }
 };

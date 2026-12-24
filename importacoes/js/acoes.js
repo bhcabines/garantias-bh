@@ -589,6 +589,7 @@ function formPlanilhaCotacao() {
       const cot = novaCotacao(linhas, sel);
       try { await baixarPlanilhaCotacao(linhas, sel.length < ms.length ? sel : null, cot.num); }
       catch (err) { excluir('rfq', cot.id); throw err; }
+      firmarNumero(cot.num);
       if (fd.marcar) linhas.forEach(x => {
         const a = S.rfq.find(r => r.id === x.id); if (!a) return;
         const envios = (a.envios || []).filter(e => !para.some(f => f.id === e.f)).concat(para.map(f => ({ f: f.id, d: hoje(), c: cot.num })));
