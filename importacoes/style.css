@@ -352,7 +352,10 @@ table.comparar .selo.fora{color:#1d4ed8}
 .selo-extra{margin-left:auto;font-size:.68rem;font-weight:700;color:#1d4ed8;text-transform:uppercase}
 .txt-urg{color:#b91c1c;font-weight:700}
 .chip-urg{background:#fed7aa;color:#b91c1c;font-weight:700;margin-top:4px;display:inline-block}
-.card-pedidos{box-shadow:inset 4px 0 0 #15803d}
+.card.card-pedidos{background:#fed7aa;border-color:#fb923c}
+.card-pedidos .card-title{color:#9a3412}
+.card-pedidos .resposta{background:var(--white)}
+.pc-gerados-msg{font-size:1rem;font-weight:700;color:var(--good-txt, #15803d);margin:0}
 #pcBusca{width:100%;max-width:none;margin-top:6px}
 .pc-res{display:flex;flex-direction:column;gap:4px;margin-top:6px}
 .pc-res:empty{display:none}

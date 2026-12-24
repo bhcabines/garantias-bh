@@ -98,8 +98,14 @@ function formPedidosCompra(cid) {
       }
       if (fotos.length && servidorPronto) salvarFotos(fotos).catch(e => { console.error(e); toast('As fotos não foram copiadas pros produtos: ' + e.message); });
       render();
-      for (const ped of feitos) { await baixarPedidoCompra(ped); await new Promise(r => setTimeout(r, 400)); }
-      toast(`${plural(feitos.length, 'pedido gerado', 'pedidos gerados')}: ${feitos.map(p => p.num + ' (' + fcurto(p.fornecedorId) + ')').join(', ')}`);
+      // Não baixa sozinho (o navegador só deixava salvar um): avisa e deixa um botão de PDF pra cada pedido.
+      modal({
+        titulo: feitos.length === 1 ? 'Pedido gerado' : feitos.length + ' pedidos gerados',
+        html: `<p class="inteiro pc-gerados-msg">${feitos.length === 1 ? 'O pedido foi gerado. Salve e envie para o fornecedor.' : 'Os pedidos foram gerados. Salve e envie para os fornecedores.'}</p>
+          <div class="inteiro respostas">${feitos.map(p => `<div class="resposta"><b>${esc(p.num)} · ${esc(fcurto(p.fornecedorId))}</b><span>${plural((p.itens || []).length, 'item', 'itens')} · ${fU((p.itens || []).reduce((s, i) => s + N(i.q) * N(i.preco), 0))}</span><div class="btn-row-h" style="margin-top:6px"><button type="button" class="btn bo btn-pequeno" data-a="pcPdf" data-id="${esc(p.id)}">⬇ Salvar PDF</button></div></div>`).join('')}</div>
+          <p class="inteiro dica" style="margin:0">Os PDFs também ficam em “Pedidos de compra gerados”, na cotação, e dentro de cada pedido.</p>`
+      });
+      return false;   // a janela do aviso já está aberta no lugar desta
     }
   });
   const form = $('#mform'), busca = $('#pcBusca'), res = $('#pcRes'), lista = $('#pcUrg');
