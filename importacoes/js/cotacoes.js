@@ -211,17 +211,22 @@ async function subirRespostas(files) {
 function compararCotacao(cot) {
   const resps = RESPS(cot.id).sort((a, b) => fcurto(a.f).localeCompare(fcurto(b.f), 'pt-BR'));
   const linhas = cot.itens.map(it => {
-    const ofertas = resps.map(r => { const o = r.itens && r.itens[it.id]; return o && N(o.p) > 0 ? { f: r.f, p: N(o.p), pz: o.pz || '', cf: o.cf || '', obs: o.obs || '' } : null; }).filter(Boolean);
+    const ofertas = resps.map(r => {
+      const o = r.itens && r.itens[it.id]; if (!o) return null;
+      const p0 = N(o.p), neg = N(o.pn) > 0 && N(o.pn) !== p0, p = neg ? N(o.pn) : p0;
+      return p > 0 ? { f: r.f, p, p0, neg, pz: o.pz || '', cf: o.cf || '', obs: o.obs || '' } : null;
+    }).filter(Boolean);
     const min = ofertas.length ? Math.min(...ofertas.map(o => o.p)) : 0;
     const baratos = ofertas.filter(o => o.p === min).map(o => o.f);
     const marcado = cot.escolha && cot.escolha[it.id];
     const ganhador = ofertas.some(o => o.f === marcado) ? marcado : (baratos[0] || '');
     const oferta = ofertas.find(o => o.f === ganhador);
-    return { it, ofertas, min, baratos, ganhador, manual: !!ganhador && !baratos.includes(ganhador), total: oferta ? oferta.p * N(it.q) : 0 };
+    const economia = oferta && oferta.neg && oferta.p0 > oferta.p ? (oferta.p0 - oferta.p) * N(it.q) : 0;
+    return { it, ofertas, min, baratos, ganhador, manual: !!ganhador && !baratos.includes(ganhador), total: oferta ? oferta.p * N(it.q) : 0, economia };
   });
   const porForn = {};
   linhas.forEach(l => { if (!l.ganhador) return; const g = porForn[l.ganhador] || (porForn[l.ganhador] = { n: 0, total: 0 }); g.n++; g.total += l.total; });
-  return { resps, linhas, porForn, total: linhas.reduce((s, l) => s + l.total, 0), semPreco: linhas.filter(l => !l.ofertas.length).length };
+  return { resps, linhas, porForn, total: linhas.reduce((s, l) => s + l.total, 0), economia: linhas.reduce((s, l) => s + l.economia, 0), semPreco: linhas.filter(l => !l.ofertas.length).length };
 }
 
 /* ---------- Telas ---------- */
@@ -246,21 +251,29 @@ function vCotacao(cot) {
   const cabForn = resps.map(r => `<th class="tc">${esc(fcurto(r.f))}</th>`).join('');
   const celula = (l, r) => {
     const o = l.ofertas.find(x => x.f === r.f);
-    if (!o) return `<td data-l="${esc(fcurto(r.f))}" class="tc preco-vazio">—</td>`;
+    const ref = `${esc(cot.id)}|${esc(l.it.id)}|${esc(r.f)}`;
+    if (!o) return `<td data-l="${esc(fcurto(r.f))}" class="tc preco-vazio">— <button type="button" class="link-btn em-linha" data-a="cotPreco" data-id="${ref}" title="Pôr um preço que ${esc(fcurto(r.f))} passou depois">+ preço</button></td>`;
     const barato = l.baratos.includes(r.f), ganha = l.ganhador === r.f;
-    return `<td data-l="${esc(fcurto(r.f))}" class="tc preco${barato ? ' barato' : ''}${ganha ? ' ganha' : ''}" data-a="cotEscolher" data-id="${esc(cot.id)}|${esc(l.it.id)}|${esc(r.f)}" title="${ganha ? 'Ganhador desta peça' : 'Clique pra escolher este fornecedor pra esta peça'}">
-      <b>${fPreco(o.p)}</b>${barato ? ' <span class="selo">mais barato</span>' : ''}<small>${[o.cf && 'cód. ' + esc(o.cf), o.pz && esc(o.pz) + ' dias', o.obs && esc(o.obs)].filter(Boolean).join(' · ')}</small></td>`;
+    return `<td data-l="${esc(fcurto(r.f))}" class="tc preco${barato ? ' barato' : ''}${ganha ? ' ganha' : ''}" data-a="cotEscolher" data-id="${ref}" title="${ganha ? 'Ganhador desta peça' : 'Clique pra escolher este fornecedor pra esta peça'}">
+      ${o.neg ? (o.p0 ? `<s class="riscado">${fPreco(o.p0)}</s> ` : '') : ''}<b>${fPreco(o.p)}</b><button type="button" class="btn-preco" data-a="cotPreco" data-id="${ref}" title="Mudar o preço (negociação)" aria-label="Mudar o preço de ${esc(fcurto(r.f))}">✎</button>${o.neg ? ' <span class="selo neg">negociado</span>' : ''}${barato ? ' <span class="selo">mais barato</span>' : ''}<small>${[o.cf && 'cód. ' + esc(o.cf), o.pz && esc(o.pz) + ' dias', o.obs && esc(o.obs)].filter(Boolean).join(' · ')}</small></td>`;
   };
-  const resumo = Object.entries(cmp.porForn).sort((a, b) => b[1].total - a[1].total);
+  const resumo = Object.entries(cmp.porForn).sort((a, b) => b[1].n - a[1].n || b[1].total - a[1].total);
+  const nItens = cot.itens.length;
+  const cardResumo = resps.length ? `<div class="card">
+    <h3 class="card-title">Resumo da cotação</h3>
+    <div class="tiles">${resumo.map(([fid, g]) => `<div class="tile"><span class="tile-rotulo">${esc(fcurto(fid))}</span><span class="tile-valor">${g.n} de ${nItens} ${nItens === 1 ? 'peça' : 'peças'}</span><span class="tile-sub">ganhando · ${fU(g.total)}</span></div>`).join('')}
+      <div class="tile bom"><span class="tile-rotulo">Total da cotação</span><span class="tile-valor">${fU(cmp.total)}</span><span class="tile-sub">${cmp.semPreco ? plural(cmp.semPreco, 'peça ficou sem preço', 'peças ficaram sem preço') : 'todas as peças com preço'}${cmp.economia > 0 ? ' · negociação economizou ' + fU(cmp.economia) : ''}</span></div></div>
+  </div>` : '';
   return `${topo('Cotação ' + rfqNum(cot.num), `Gerada em ${fD(cot.criado)} · ${plural(cot.itens.length, 'peça', 'peças')}${(cot.marcas || []).length ? ' · ' + esc(cot.marcas.join(', ')) : ''}`,
     `<button class="btn blinha" data-a="cotVoltar">← Todas as cotações</button><button class="btn bo" data-a="cotSubir">⬆ Subir planilhas</button>`)}
+  ${cardResumo}
   <div class="card">
     <h3 class="card-title">Respostas dos fornecedores (${resps.length})</h3>
     ${resps.length ? `<div class="respostas">${resps.map(r => `<div class="resposta"><b>${esc(fcurto(r.f))}</b><span>${esc(r.empresa || F(r.f) && F(r.f).nome || '')}${r.vendedor ? ' · ' + esc(r.vendedor) : ''}</span><small>${esc(r.arquivo || '')} · recebida ${fD(r.recebido)} · ${plural(Object.values(r.itens || {}).filter(i => N(i.p) > 0).length, 'preço', 'preços')}</small><button class="icon-btn" data-a="cotDelResp" data-id="${esc(r.id)}" title="Tirar esta resposta" aria-label="Tirar esta resposta">✕</button></div>`).join('')}</div>`
       : '<div class="vazio">Nenhuma resposta ainda. Suba aqui as planilhas que os fornecedores devolverem preenchidas.</div>'}
   </div>
   ${resps.length ? `<div class="card">
-    <div class="btn-row-h" style="justify-content:space-between;margin-bottom:10px"><h3 class="card-title" style="margin:0">Comparação de preços</h3><span class="dica">Verde = mais barato. Clique num preço pra escolher outro fornecedor naquela peça.</span></div>
+    <div class="btn-row-h" style="justify-content:space-between;margin-bottom:10px"><h3 class="card-title" style="margin:0">Comparação de preços</h3><span class="dica">Verde = mais barato. Clique num preço pra escolher outro fornecedor naquela peça · ✎ muda o preço depois de negociar.</span></div>
     <div class="table-wrap"><table class="fichas comparar"><thead><tr><th>Foto</th><th>Nosso código</th><th>Marca</th><th>Descrição</th><th>Obs.</th><th class="tr">Qtd</th>${cabForn}<th>Ganhador</th><th class="tr">Total</th></tr></thead><tbody>
     ${linhas.map(l => { const src = fotoDaFalta(l.it); return `<tr>
       <td data-l="Foto">${src ? `<img class="foto" src="${src}" alt="Foto" loading="lazy">` : '<span class="foto-vazia sem">—</span>'}</td>
@@ -274,10 +287,6 @@ function vCotacao(cot) {
       <td data-l="Total" class="tr">${l.total ? fU(l.total) : '—'}</td></tr>`; }).join('')}
     </tbody></table></div>
   </div>
-  <div class="card">
-    <h3 class="card-title">Resumo por fornecedor ganhador</h3>
-    <div class="tiles">${resumo.map(([fid, g]) => `<div class="tile"><span class="tile-rotulo">${esc(fcurto(fid))}</span><span class="tile-valor">${fU(g.total)}</span><span class="tile-sub">${plural(g.n, 'peça ganha', 'peças ganhas')}</span></div>`).join('')}
-      <div class="tile bom"><span class="tile-rotulo">Total da cotação</span><span class="tile-valor">${fU(cmp.total)}</span><span class="tile-sub">${cmp.semPreco ? plural(cmp.semPreco, 'peça ficou sem preço', 'peças ficaram sem preço') : 'todas as peças com preço'}</span></div></div>
   </div>` : ''}
   <div class="btn-row-h" style="justify-content:flex-end"><button class="btn bperigo" data-a="cotDel" data-id="${esc(cot.id)}">Excluir esta cotação</button></div>`;
 }
@@ -294,6 +303,38 @@ function pedirPlanilhas() {
   inp.click();
 }
 
+// Preço negociado: fica em pn, junto do preço que veio na planilha (p), que não se perde.
+function respDe(v) {
+  const [cid, iid, fid] = v.split('|');
+  return { cid, iid, fid, r: RESPS(cid).find(x => x.f === fid) };
+}
+function gravarPreco(v, pn) {
+  const { iid, r } = respDe(v); if (!r) return;
+  const o = { ...((r.itens || {})[iid] || {}) };
+  if (pn > 0 && pn !== N(o.p)) o.pn = pn; else delete o.pn;
+  const itens = { ...(r.itens || {}) };
+  if (!N(o.p) && !o.pn) delete itens[iid]; else itens[iid] = o;
+  salvar('rfq', { ...r, itens });
+}
+function janelaPreco(v) {
+  const { cid, iid, r } = respDe(v), c = S.rfq.find(x => x.id === cid); if (!r || !c) return;
+  const it = (c.itens || []).find(x => x.id === iid) || {}, o = (r.itens || {})[iid] || {};
+  const p0 = N(o.p), atual = N(o.pn) || p0;
+  modal({
+    titulo: 'Preço · ' + fcurto(r.f), botao: 'Salvar preço',
+    html: `<p class="inteiro" style="font-size:.86rem;line-height:1.5;margin:0"><b>${esc(it.cod || '—')}</b>${it.desc ? ' · ' + esc(it.desc) : ''}${N(it.q) ? ' · qtd ' + fQ(N(it.q)) : ''}<br>
+        ${p0 ? `Preço da planilha: <b>${fPreco(p0)}</b>` : 'Este fornecedor não mandou preço pra esta peça na planilha.'}</p>
+      <label class="field inteiro"><span class="rotulo">Preço negociado (US$ por unidade) <span class="rot-dica">· ${p0 ? 'em branco volta pro preço da planilha' : 'em branco tira o preço'}</span></span><input name="pn" id="f_pn" inputmode="decimal" value="${atual ? atual.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4, useGrouping: false }) : ''}" placeholder="ex.: 2,35"></label>`,
+    extra: N(o.pn) && p0 ? `<button type="button" class="btn blinha" data-a="cotPrecoOriginal" data-id="${esc(v)}">Voltar pro preço da planilha</button>` : '',
+    salvar: async fd => {
+      const pn = N(fd.pn);
+      if (String(fd.pn || '').trim() && !(pn > 0)) { toast('Escreva o preço em números, ex.: 2,35'); return false; }
+      gravarPreco(v, pn); render();
+      toast(pn && pn !== p0 ? 'Preço negociado salvo: ' + fPreco(pn) : p0 ? 'Voltou pro preço da planilha' : 'Preço tirado');
+    }
+  });
+}
+
 const A_COT = {
   cotSubir: () => pedirPlanilhas(),
   cotAbrir: id => { UI.cot = id; render(); window.scrollTo(0, 0); },
@@ -306,6 +347,8 @@ const A_COT = {
     salvar('rfq', { ...c, escolha }); render();
   },
   cotAuto: v => { const [cid, iid] = v.split('|'), c = S.rfq.find(x => x.id === cid); if (!c) return; const escolha = { ...(c.escolha || {}) }; delete escolha[iid]; salvar('rfq', { ...c, escolha }); render(); },
+  cotPreco: v => janelaPreco(v),
+  cotPrecoOriginal: v => { gravarPreco(v, null); fecharModal(); render(); },
   cotDelResp: id => { const r = S.rfq.find(x => x.id === id); if (!r) return; confirmar('Tirar esta resposta?', `Os preços de <b>${esc(fcurto(r.f))}</b> saem desta cotação. Dá pra subir a planilha de novo depois.`, 'Tirar', async () => { excluir('rfq', id); render(); }); },
   cotDel: id => {
     const c = S.rfq.find(x => x.id === id && x.tipo === 'cot'); if (!c) return;
