@@ -974,6 +974,7 @@ $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') fe
 /* ---------- Início ---------- */
 
 Object.assign(A, A_COT);   // ações da tela de Cotações (js/cotacoes.js)
+Object.assign(A, A_COMPRA);   // pedido de compra (js/compra.js)
 
 (async function iniciar() {
   $('#headerDate').textContent = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });

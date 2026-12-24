@@ -290,12 +290,13 @@ function abaItens(p, f) {
         <button class="btn blinha btn-pequeno" data-a="impPed" data-id="${esc(p.id)}">📄 Atualizar pelo Excel</button>
         <button class="btn blinha btn-pequeno" data-a="msg" data-id="${esc(p.id)}">✉️ Mensagem ao fornecedor</button>
         <button class="btn blinha btn-pequeno" data-a="planilhaPedido" data-id="${esc(p.id)}">⬇ Planilha</button>
+        <button class="btn blinha btn-pequeno" data-a="pcPdf" data-id="${esc(p.id)}">🧾 Pedido de compra (PDF)</button>
       </div>
     </div>
     <p class="dica">Mude a quantidade, o preço ou as alíquotas direto na tabela: grava sozinho ao sair do campo.</p>
     ${todos.length ? `<div class="table-wrap"><table class="fichas"><thead><tr><th>Foto</th><th>Produto</th><th class="tr">Qtd</th><th class="tr">Preço unit. (US$)</th><th class="tr">Total (US$)</th><th class="tr">II %</th><th class="tr">IPI %</th><th></th></tr></thead><tbody>${visiveis.map(({ i, idx, pr }) => `<tr>
         <td data-l="Foto">${fotoHtml(pr, true)}</td>
-        <td data-l="Produto" style="min-width:200px"><b>${esc(pr ? pr.nome : 'Produto removido')}</b><span class="td-sub">${esc([pr && pr.sku, pr && pr.codForn && pr.codForn !== pr.sku ? 'forn. ' + pr.codForn : '', pr && pr.oem ? 'OEM ' + pr.oem : '', pr && pr.serie].filter(Boolean).join(' · '))}</span></td>
+        <td data-l="Produto" style="min-width:200px"><b>${esc(pr ? pr.nome : 'Produto removido')}</b><span class="td-sub">${esc([pr && pr.sku, pr && pr.codForn && pr.codForn !== pr.sku ? 'forn. ' + pr.codForn : '', pr && pr.oem ? 'OEM ' + pr.oem : '', pr && pr.serie, i.cf && (!pr || i.cf !== pr.codForn) ? 'cód. forn. ' + i.cf : ''].filter(Boolean).join(' · '))}</span>${N(i.urg) > 0 ? `<span class="chip chip-urg">URGENTE · ${fQ(N(i.urg))} un. já</span>` : ''}${i.extra ? '<span class="chip chip-azul">item a mais</span>' : ''}</td>
         <td data-l="Qtd" class="tr"><input class="tbl-input" data-it="q" data-idx="${idx}" data-pid="${esc(p.id)}" value="${esc(fQ(N(i.q)))}" inputmode="decimal" aria-label="Quantidade"></td>
         <td data-l="Preço unit. (US$)" class="tr"><input class="tbl-input" data-it="preco" data-idx="${idx}" data-pid="${esc(p.id)}" value="${N(i.preco) ? esc(nf4.format(N(i.preco))) : ''}" placeholder="0,00" inputmode="decimal" aria-label="Preço unitário"></td>
         <td data-l="Total (US$)" class="tr"><b>${fU(N(i.q) * N(i.preco))}</b></td>

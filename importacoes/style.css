@@ -339,6 +339,20 @@ table.comparar .ninguem{color:#b91c1c;display:block}
 table.comparar.extras td{background:#eff6ff}
 table.comparar .selo.fora{color:#1d4ed8}
 .txt-extra{color:#1d4ed8;font-weight:600}
+.pc-grupo{border:1px solid var(--border);border-radius:10px;padding:4px 12px 6px;margin-top:8px}
+.pc-grupo-tit{font-size:.86rem;padding:6px 0;border-bottom:1px solid #f0efed}
+.pc-linha{border-bottom:1px solid #f6f5f3;padding:1px 0}
+.pc-linha:last-child{border-bottom:0}
+.pc-linha .check{font-size:.84rem}
+.pc-tag-urg{margin-left:auto;font-size:.7rem;font-weight:700;color:#b45309;text-transform:uppercase}
+.pc-urg{display:flex;align-items:center;gap:8px;font-size:.8rem;color:#b91c1c;font-weight:600;padding:2px 0 8px 28px}
+.pc-urg[hidden]{display:none}
+.pc-urg input{width:80px}
+.pc-extra{background:#eff6ff;border-radius:8px;padding:0 8px}
+.selo-extra{margin-left:auto;font-size:.68rem;font-weight:700;color:#1d4ed8;text-transform:uppercase}
+.txt-urg{color:#b91c1c;font-weight:700}
+.chip-urg{background:#fed7aa;color:#b91c1c;font-weight:700;margin-top:4px;display:inline-block}
+.card-pedidos{box-shadow:inset 4px 0 0 #15803d}
 table.comparar td.preco b,table.comparar td.tr{white-space:nowrap}
 table.comparar .ganhador{color:var(--orange)}
 .obs-forn{display:inline-block;background:#fde0e0;color:#b91c1c;font-weight:700;font-size:.74rem;padding:2px 7px;border-radius:6px}

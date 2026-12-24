@@ -366,13 +366,21 @@ function vCotacao(cot) {
     </tbody></table></div>
   </div>` : '';
   const nItens = cot.itens.length;
+  // pedidos de compra já gerados desta cotação; "falta" = fornecedor ganhador (ou com itens a mais) ainda sem pedido
+  const peds = pedidosDaCotacao(cot);
+  const falta = [...new Set([...linhas.filter(l => l.ganhador).map(l => l.ganhador), ...cmp.extras.map(e => e.f)])].some(f => !peds[f]);
+  const cardPedidos = Object.keys(peds).length ? `<div class="card card-pedidos">
+    <h3 class="card-title">Pedidos de compra gerados</h3>
+    <div class="respostas">${Object.values(peds).map(p => { const tot = (p.itens || []).reduce((s, i) => s + N(i.q) * N(i.preco), 0), nu = (p.itens || []).filter(i => N(i.urg) > 0).length; return `<div class="resposta"><b>${esc(p.num)} · ${esc(fcurto(p.fornecedorId))}</b><span>${plural((p.itens || []).length, 'item', 'itens')} · ${fU(tot)}${nu ? ` · <span class="txt-urg">${plural(nu, 'urgente', 'urgentes')}</span>` : ''}</span><small>gerado em ${fD(p.data)}</small><div class="btn-row-h" style="margin-top:6px"><button class="btn blinha btn-pequeno" data-a="ped" data-id="${esc(p.id)}">Abrir pedido</button><button class="btn blinha btn-pequeno" data-a="pcPdf" data-id="${esc(p.id)}">⬇ PDF</button></div></div>`; }).join('')}</div>
+  </div>` : '';
   const cardResumo = resps.length ? `<div class="card">
     <h3 class="card-title">Resumo da cotação</h3>
     <div class="tiles">${resumo.map(([fid, g]) => `<div class="tile"><span class="tile-rotulo">${esc(fcurto(fid))}</span><span class="tile-valor">${g.n} de ${nItens} ${nItens === 1 ? 'peça' : 'peças'}</span><span class="tile-sub">${g.n ? 'ganhando · ' + fU(g.total) : 'não ganha nenhuma peça'}${g.nx ? ` · <span class="txt-extra">+ ${plural(g.nx, 'item a mais', 'itens a mais')}</span>` : ''}</span></div>`).join('')}
       <div class="tile bom"><span class="tile-rotulo">Total da cotação</span><span class="tile-valor">${fU(cmp.total)}</span><span class="tile-sub">${cmp.semPreco ? plural(cmp.semPreco, 'peça ficou sem preço', 'peças ficaram sem preço') : 'todas as peças com preço'}${cmp.economia > 0 ? ' · negociação economizou ' + fU(cmp.economia) : ''}${cmp.extras.length ? ` · <span class="txt-extra">itens a mais: ${fU(cmp.totalExtras)} (fora do total)</span>` : ''}</span></div></div>
   </div>` : '';
   return `${topo('Cotação ' + rfqNum(cot.num), `Gerada em ${fD(cot.criado)} · ${plural(cot.itens.length, 'peça', 'peças')}${(cot.marcas || []).length ? ' · ' + esc(cot.marcas.join(', ')) : ''}`,
-    `<button class="btn blinha" data-a="cotVoltar">← Todas as cotações</button><button class="btn bo" data-a="cotSubir">⬆ Subir planilhas</button>`)}
+    `<button class="btn blinha" data-a="cotVoltar">← Todas as cotações</button><button class="btn ${resps.length ? 'blinha' : 'bo'}" data-a="cotSubir">⬆ Subir planilhas</button>${resps.length && falta ? `<button class="btn bo" data-a="pcGerar" data-id="${esc(cot.id)}">🧾 Gerar pedidos de compra</button>` : ''}`)}
+  ${cardPedidos}
   ${cardResumo}
   <div class="card">
     <h3 class="card-title">Respostas dos fornecedores (${resps.length})</h3>
