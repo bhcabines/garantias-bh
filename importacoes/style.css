@@ -368,6 +368,11 @@ table.comparar .selo.fora{color:#1d4ed8}
 .pc-urg-item .pc-urg-txt{flex:1;min-width:200px}
 .pc-urg-item .pc-urg{padding:0;text-transform:none;letter-spacing:0;font-size:.8rem}
 .pc-grupo-tit:last-child{border-bottom:0}
+table.fichas tr.grupo-cot td{background:#fff7f1}
+table.fichas tr.grupo-cot:hover td{background:#ffedd5}
+table.fichas tr.grupo-cot.aberto td{border-bottom-color:#fed7aa}
+.seta-grupo{display:inline-block;width:16px;color:var(--orange);font-size:.8rem}
+table.fichas tr.filho td:first-child{padding-left:34px;box-shadow:inset 3px 0 0 #fdba74}
 table.comparar td.preco b,table.comparar td.tr{white-space:nowrap}
 table.comparar .ganhador{color:var(--orange)}
 .obs-forn{display:inline-block;background:#fde0e0;color:#b91c1c;font-weight:700;font-size:.74rem;padding:2px 7px;border-radius:6px}

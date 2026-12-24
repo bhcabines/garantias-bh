@@ -738,6 +738,7 @@ const A = {
   ped: (id, el) => { UI.ped = id; UI.aba = (el && el.dataset.aba) || 'itens'; UI.iq = ''; UI.in = 200; if (location.hash !== '#pedidos') location.hash = 'pedidos'; else render(); scrollTo(0, 0); },
   aba: id => { UI.aba = id; render(); },
   filtroPed: id => { UI.f = id; render(); },
+  grupoPed: id => { UI.gp[id] = !UI.gp[id]; render(); },
   novoPed: fid => formPedido(null, fid),
   editPed: id => formPedido(PED(id)),
   avanca: id => { const p = PED(id); mudarEtapa(id, ETAPAS[etI(p.status) + 1][0]); },

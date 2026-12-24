@@ -10,6 +10,7 @@ const UI = {
   aba: 'itens',        // aba do pedido aberto
   f: 'ativos',         // filtro da lista de pedidos
   q: '',               // busca na lista de pedidos
+  gp: {},              // grupos de cotação abertos na lista de pedidos (id da cotação → true)
   iq: '',              // busca nos itens do pedido
   in: 200,             // itens do pedido visíveis
   pq: '',              // busca em produtos
@@ -219,13 +220,41 @@ function vFaltantes() {
 
 /* ---------- Pedidos ---------- */
 
+// Lista de pedidos: os que vieram da mesma cotação ficam juntos numa linha (BHC-0005 · 3 pedidos); clicar abre.
+function blocosPedidos(ps) {
+  const out = [], grupos = {};
+  ps.forEach(p => {
+    if (!p.cot) { out.push({ p }); return; }
+    if (!grupos[p.cot]) { grupos[p.cot] = { cot: p.cot, num: p.cotNum, ps: [] }; out.push(grupos[p.cot]); }
+    grupos[p.cot].ps.push(p);
+  });
+  Object.values(grupos).forEach(g => g.ps.sort((a, b) => String(a.num).localeCompare(String(b.num))));
+  return out;
+}
+function linhaPedido(p, filho) {
+  const f = fin(p);
+  return `<tr class="clicavel${filho ? ' filho' : ''}" data-a="ped" data-id="${esc(p.id)}"><td data-l="Pedido"><b>${esc(p.num)}</b>${p.invoice ? `<span class="td-sub">Invoice ${esc(p.invoice)}</span>` : ''}${atrasado(p) ? '<span class="td-sub"><span class="chip chip-vermelho">atrasado</span></span>' : ''}</td><td data-l="Fornecedor">${esc(fnome(p.fornecedorId))}</td><td data-l="Etapa">${chipEtapa(p.status)}</td><td data-l="Total" class="tr">${fU(f.fob)}</td><td data-l="Falta pagar" class="tr">${f.resta ? fU(f.resta) : '<span class="chip chip-verde">pago</span>'}</td><td data-l="Prazo / chegada" class="num">${p.eta ? 'Chega ' + fD(p.eta) : p.prazoEntrega ? 'Prazo ' + fD(p.prazoEntrega) : '—'}</td><td data-l="Documentos" class="tr">${docsOk(p)}/${DOCS.length}</td></tr>`;
+}
+function linhaGrupoCot(g, q) {
+  const aberto = !!(UI.gp[g.cot] || q), fs = g.ps.map(fin);
+  const etapas = [...new Set(g.ps.map(p => etK(p.status)))];
+  const resta = fs.reduce((s, f) => s + f.resta, 0), atras = g.ps.some(atrasado);
+  return `<tr class="clicavel grupo-cot${aberto ? ' aberto' : ''}" data-a="grupoPed" data-id="${esc(g.cot)}" aria-expanded="${aberto}">
+      <td data-l="Cotação"><span class="seta-grupo">${aberto ? '▾' : '▸'}</span><b>${g.num ? rfqNum(g.num) : 'Cotação'}</b><span class="td-sub">${plural(g.ps.length, 'pedido', 'pedidos')}${atras ? ' · <span class="chip chip-vermelho">atrasado</span>' : ''}</span></td>
+      <td data-l="Fornecedores">${esc(g.ps.map(p => fcurto(p.fornecedorId)).join(', '))}</td>
+      <td data-l="Etapa">${etapas.length === 1 ? chipEtapa(etapas[0]) : '<span class="td-sub">etapas diferentes</span>'}</td>
+      <td data-l="Total" class="tr"><b>${fU(fs.reduce((s, f) => s + f.fob, 0))}</b></td>
+      <td data-l="Falta pagar" class="tr">${resta ? fU(resta) : '<span class="chip chip-verde">pago</span>'}</td>
+      <td data-l="Prazo / chegada"></td><td></td></tr>${aberto ? g.ps.map(p => linhaPedido(p, true)).join('') : ''}`;
+}
+
 function vPedidos() {
   if (UI.ped) { const p = PED(UI.ped); if (p) return vPedido(p); UI.ped = null; }
   const filtros = [['ativos', 'Em andamento'], ['todos', 'Todos'], ...ETAPAS];
   const q = UI.q.trim().toLowerCase();
   const ps = S.pedidos
     .filter(p => UI.f === 'todos' || (UI.f === 'ativos' ? p.status !== 'entr' : etK(p.status) === UI.f))
-    .filter(p => !q || [p.num, p.pi, p.invoice, fnome(p.fornecedorId), p.bl, p.container, p.duimp].join(' ').toLowerCase().includes(q))
+    .filter(p => !q || [p.num, p.pi, p.invoice, fnome(p.fornecedorId), p.bl, p.container, p.duimp, p.cotNum ? rfqNum(p.cotNum) : ''].join(' ').toLowerCase().includes(q))
     .sort((a, b) => (b.data || '').localeCompare(a.data || ''));
   return `${notaExemplos()}
   ${topo('Pedidos', 'Cada pedido junta itens, pagamentos, logística, custo por peça, documentos e garantia.', '<button class="btn blinha" data-a="impPed">📄 Importar pedido do Excel</button><button class="btn bo" data-a="novoPed">+ Novo pedido</button>')}
@@ -234,9 +263,8 @@ function vPedidos() {
       <div class="filtros">${filtros.map(([k, l]) => `<button class="filtro" data-a="filtroPed" data-id="${k}" aria-pressed="${UI.f === k}">${ETAPAS.some(e => e[0] === k) ? `<span class="ponto et-${k}"></span>` : ''}${l}</button>`).join('')}</div>
       <input type="search" id="buscaPedidos" class="busca" placeholder="Procurar nº, fornecedor, PI, BL…" value="${esc(UI.q)}">
     </div>
-    ${ps.length ? `<div class="table-wrap"><table class="fichas"><thead><tr><th>Pedido</th><th>Fornecedor</th><th>Etapa</th><th class="tr">Total</th><th class="tr">Falta pagar</th><th>Prazo / chegada</th><th class="tr">Documentos</th></tr></thead><tbody>${ps.map(p => {
-      const f = fin(p);
-      return `<tr class="clicavel" data-a="ped" data-id="${esc(p.id)}"><td data-l="Pedido"><b>${esc(p.num)}</b>${p.invoice ? `<span class="td-sub">Invoice ${esc(p.invoice)}</span>` : ''}${atrasado(p) ? '<span class="td-sub"><span class="chip chip-vermelho">atrasado</span></span>' : ''}</td><td data-l="Fornecedor">${esc(fnome(p.fornecedorId))}</td><td data-l="Etapa">${chipEtapa(p.status)}</td><td data-l="Total" class="tr">${fU(f.fob)}</td><td data-l="Falta pagar" class="tr">${f.resta ? fU(f.resta) : '<span class="chip chip-verde">pago</span>'}</td><td data-l="Prazo / chegada" class="num">${p.eta ? 'Chega ' + fD(p.eta) : p.prazoEntrega ? 'Prazo ' + fD(p.prazoEntrega) : '—'}</td><td data-l="Documentos" class="tr">${docsOk(p)}/${DOCS.length}</td></tr>`;
+    ${ps.length ? `<div class="table-wrap"><table class="fichas"><thead><tr><th>Pedido</th><th>Fornecedor</th><th>Etapa</th><th class="tr">Total</th><th class="tr">Falta pagar</th><th>Prazo / chegada</th><th class="tr">Documentos</th></tr></thead><tbody>${blocosPedidos(ps).map(b => {
+      return b.cot ? linhaGrupoCot(b, q) : linhaPedido(b.p);
     }).join('')}</tbody></table></div>` : `<div class="vazio">${S.pedidos.length ? 'Nenhum pedido neste filtro.' : 'Nenhum pedido ainda. Clique em “+ Novo pedido” ou importe a planilha do pedido.'}</div>`}
   </div>`;
 }
