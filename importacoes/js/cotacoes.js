@@ -146,11 +146,14 @@ function lembrarEmpresa(fid, empresa, vendedor) {
 
 async function lerRespostaCotacao(file) {
   const X = await loadXLSX();
-  const wb = X.read(await file.arrayBuffer(), { type: 'array' });
+  const buf = await file.arrayBuffer();
+  const wb = X.read(buf, { type: 'array' });
   const ws = wb.Sheets[wb.SheetNames[0]];
+  const off = ws['!ref'] ? X.utils.decode_range(ws['!ref']).s.r : 0;   // linha da planilha = índice + off + 1
   const aoa = X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
   const txt = v => limparNome(v);
   const depois = (row, j) => { for (let k = j + 1; k < row.length; k++) if (txt(row[k])) return txt(row[k]); return ''; };
+  const preco = v => { const p = typeof v === 'number' ? v : N(v); return p > 0 ? p : 0; };
   let num = 0, empresa = '', vendedor = '', h = -1;
   for (let r = 0; r < Math.min(aoa.length, 12); r++) {
     const row = aoa[r] || [];
@@ -163,47 +166,134 @@ async function lerRespostaCotacao(file) {
     if (h < 0 && row.some(c => /^our part code$/i.test(txt(c))) && row.some(c => /^unit price/i.test(txt(c)))) h = r;   // cabeçalho da tabela (não a frase de instrução)
   }
   if (h < 0) throw new Error('não achei o cabeçalho da tabela (Our part code / Unit price)');
-  const cab = aoa[h].map(txt), col = re => cab.findIndex(c => re.test(c));
-  const cRef = col(/^ref$/i), cCod = col(/^our part code$/i), cCf = col(/^your part code$/i), cP = col(/^unit price/i), cPz = col(/^lead time/i), cObs = col(/^remarks/i);
+  const colDe = (cab, re) => cab.findIndex(c => re.test(c));
+  const cab = aoa[h].map(txt), col = re => colDe(cab, re);
+  const cRef = col(/^ref$/i), cCod = col(/^our part code$/i), cOem = col(/^oem/i), cQ = col(/^qty/i), cCf = col(/^your part code$/i), cP = col(/^unit price/i), cPz = col(/^lead time/i), cObs = col(/^remarks/i);
+  // a área azul de itens a mais começa na faixa "ADDITIONAL ITEMS"
+  let fimPecas = aoa.length;
+  for (let r = h + 1; r < aoa.length; r++) if (/^additional items/i.test(txt((aoa[r] || [])[0]))) { fimPecas = r; break; }
   const linhas = [];
-  for (let r = h + 1; r < aoa.length; r++) {
+  for (let r = h + 1; r < fimPecas; r++) {
     const row = aoa[r] || [], v = c => (c >= 0 ? row[c] : '');
     const ref = txt(v(cRef)), cod = txt(v(cCod));
     if (!ref && !cod) continue;   // faixa de marca ou linha vazia
     if (typeof v(0) !== 'number' && !/^\d+$/.test(txt(v(0))) && !ref) continue;   // só linhas de peça (No. 1, 2, 3…)
-    const pv = v(cP), p = typeof pv === 'number' ? pv : N(pv);
-    linhas.push({ ref, cod, cf: txt(v(cCf)), p: p > 0 ? p : 0, pz: txt(v(cPz)), obs: txt(v(cObs)) });
+    linhas.push({ ref, cod, oem: txt(v(cOem)), q: N(v(cQ)), cf: txt(v(cCf)), p: preco(v(cP)), pz: txt(v(cPz)), obs: txt(v(cObs)) });
   }
-  return { num, empresa: limparNome(empresa), vendedor: limparNome(vendedor), linhas };
+  const extras = [];
+  if (fimPecas < aoa.length) {
+    let hx = -1;
+    for (let r = fimPecas + 1; r < Math.min(aoa.length, fimPecas + 4); r++) if ((aoa[r] || []).some(c => /description/i.test(txt(c)))) { hx = r; break; }
+    if (hx > 0) {
+      const cx = aoa[hx].map(txt), xc = re => colDe(cx, re);
+      const xD = xc(/description/i), xQ = xc(/^qty/i), xCf = xc(/^your part code$/i), xP = xc(/^unit price/i), xPz = xc(/^lead time/i), xObs = xc(/^remarks/i);
+      for (let r = hx + 1; r < aoa.length; r++) {
+        const row = aoa[r] || [], v = c => (c >= 0 ? row[c] : '');
+        const desc = row.slice(xD, xQ > xD ? xQ : xD + 1).map(txt).filter(Boolean).join(' ');
+        const e = { linha: r + off, desc, q: N(v(xQ)), cf: txt(v(xCf)), p: preco(v(xP)), pz: txt(v(xPz)), obs: txt(v(xObs)) };
+        if (e.desc || e.cf || e.p || e.q || e.obs) extras.push(e);
+      }
+    }
+  }
+  if (extras.length) await fotosDosExtras(buf, extras);
+  return { num, empresa: limparNome(empresa), vendedor: limparNome(vendedor), linhas, extras };
+}
+
+// Fotos que o fornecedor colou na área azul: cada imagem vai pra linha onde está o meio dela.
+async function fotosDosExtras(buf, extras) {
+  try {
+    const EJ = await loadExcelJS();
+    const wb = new EJ.Workbook(); await wb.xlsx.load(buf);
+    const ws = wb.worksheets[0];
+    for (const im of ws.getImages()) {
+      const tl = im.range && im.range.tl; if (!tl) continue;
+      const br = im.range.br, meio = br ? Math.floor((tl.nativeRow + br.nativeRow + (br.nativeRowOff > 0 ? 1 : 0)) / 2) : tl.nativeRow;
+      const e = extras.find(x => x.linha === meio && !x.foto) || extras.find(x => x.linha === tl.nativeRow && !x.foto);
+      if (!e) continue;
+      const m = wb.getImage(im.imageId); if (!m || !m.buffer) continue;
+      const ext = String(m.extension || '').toLowerCase();
+      if (!['png', 'jpeg', 'jpg', 'gif'].includes(ext)) continue;
+      try { e.foto = await reduzirFoto(new Blob([m.buffer], { type: 'image/' + (ext === 'jpg' ? 'jpeg' : ext) }), 320); } catch (err) { console.error(err); }
+    }
+  } catch (err) { console.error(err); }
+}
+
+// Quantas linhas da planilha batem com cada cotação (pelo ref escondido ou pelo nosso código).
+const batemCom = (cot, linhas) => linhas.filter(l => cot.itens.some(i => i.id === l.ref || (l.cod && mesmoCodigo(i.cod, l.cod)))).length;
+
+// A planilha diz um número que não existe (cotação excluída e refeita, por exemplo): pergunta em qual ela entra.
+function escolherCotacao(r, arquivo) {
+  return new Promise(resolve => {
+    let escolhido = null;
+    const ops = COTS().map(c => ({ c, n: batemCom(c, r.linhas) })).sort((a, b) => b.n - a.n || N(b.c.num) - N(a.c.num));
+    const marcar = ops[0] && ops[0].n ? ops[0].c.id : '';
+    modal({
+      titulo: 'Em qual cotação esta planilha entra?', botao: 'Ler nesta cotação', semFoco: true,
+      html: `<p class="inteiro" style="font-size:.88rem;line-height:1.5;margin:0"><b>${esc(arquivo)}</b>${r.empresa ? ' · ' + esc(r.empresa) : ''}<br>
+        ${r.num ? `A planilha diz <b>${rfqNum(r.num)}</b>, que não existe mais aqui (foi excluída).` : 'A planilha não tem o número da cotação (BHC-…).'} Indique a cotação certa: o fornecedor não precisa refazer nada.</p>
+        <div class="field inteiro"><span class="rotulo">Cotação</span><div class="opcoes-forn">${ops.map(o => `<label class="check"><input type="radio" name="cot" value="${esc(o.c.id)}" ${o.c.id === marcar ? 'checked' : ''}> <span><b>${rfqNum(o.c.num)}</b> · ${fD(o.c.criado)} · ${plural(o.c.itens.length, 'peça', 'peças')}</span> <span class="filtro-n">${o.n ? plural(o.n, 'peça bate', 'peças batem') + ' com a planilha' : 'nenhuma peça bate'}</span></label>`).join('')}</div></div>`,
+      salvar: async fd => { if (!fd.cot) { toast('Escolha a cotação'); return false; } escolhido = fd.cot; }
+    });
+    aoFecharModal = () => resolve(escolhido);
+  });
+}
+
+const idFotoExtra = e => 'ex_' + e.id;
+function apagarFotosResp(r) {
+  const ls = (r && r.extras || []).filter(e => e.foto).map(e => ({ id: idFotoExtra(e), foto: '' }));
+  if (ls.length && servidorPronto) salvarFotos(ls).catch(() => {});
 }
 
 async function subirRespostas(files) {
   const lista = [...files].filter(f => /\.xlsx?$/i.test(f.name));
   if (!lista.length) { toast('Escolha a planilha (.xlsx) que o fornecedor devolveu'); return; }
+  const lidas = new Set();
   for (const file of lista) {
     try {
       const r = await lerRespostaCotacao(file);
-      if (!r.num) throw new Error('não achei o número da cotação (BHC-…). Ela foi gerada aqui pelo sistema?');
-      const cot = COTS().find(c => N(c.num) === r.num);
-      if (!cot) throw new Error(`a cotação ${rfqNum(r.num)} não existe aqui (pode ter sido apagada)`);
-      const itens = {};
+      let cot = r.num && COTS().find(c => N(c.num) === r.num);
+      if (!cot) {
+        if (!COTS().length) throw new Error(`${r.num ? 'a cotação ' + rfqNum(r.num) + ' não existe mais e ' : ''}não há nenhuma cotação aqui pra receber a planilha. Gere a planilha na Pré-cotação primeiro.`);
+        const cid = await escolherCotacao(r, file.name);
+        cot = cid && COTS().find(c => c.id === cid);
+        if (!cot) { toast(file.name + ': não foi lida (cancelado)'); continue; }
+      }
+      const itens = {}, extras = [];
       r.linhas.forEach(l => {
         const it = cot.itens.find(i => i.id === l.ref) || (l.cod && cot.itens.find(i => mesmoCodigo(i.cod, l.cod)));
-        if (it && (l.p > 0 || l.cf || l.pz || l.obs)) itens[it.id] = { cf: l.cf, p: l.p, pz: l.pz, obs: l.obs };
+        if (it) { if (l.p > 0 || l.cf || l.pz || l.obs) itens[it.id] = { cf: l.cf, p: l.p, pz: l.pz, obs: l.obs }; }
+        else if (l.p > 0) extras.push({ id: uid(), fora: 1, cod: l.cod, oem: l.oem, desc: '', q: l.q, cf: l.cf, p: l.p, pz: l.pz, obs: l.obs });   // peça nossa que não está nesta cotação
       });
+      const fotos = [];
+      r.extras.forEach(e => { const x = { id: uid(), desc: e.desc, q: e.q, cf: e.cf, p: e.p, pz: e.pz, obs: e.obs }; if (e.foto) { x.foto = 1; fotos.push({ id: idFotoExtra(x), foto: e.foto }); } extras.push(x); });
       const nPrecos = Object.values(itens).filter(i => i.p > 0).length;
-      if (!nPrecos) throw new Error('nenhum preço preenchido na coluna “Unit price”');
+      if (!nPrecos && !extras.length) throw new Error('nenhum preço preenchido na coluna “Unit price”');
       const achou = acharFornecedor(r.empresa).exato;
-      const fid = achou ? achou.id : await escolherFornecedor(r.empresa, r.vendedor, rfqNum(r.num) + ' · ' + file.name);
+      const fid = achou ? achou.id : await escolherFornecedor(r.empresa, r.vendedor, rfqNum(cot.num) + ' · ' + file.name);
       if (!fid) { toast(file.name + ': não foi lida (cancelado)'); continue; }
       lembrarEmpresa(fid, r.empresa, r.vendedor);
       const ant = RESPS(cot.id).find(x => x.f === fid);
-      salvar('rfq', { ...(ant ? { id: ant.id } : {}), tipo: 'resp', cot: cot.id, f: fid, empresa: r.empresa, vendedor: r.vendedor, arquivo: file.name, recebido: hoje(), ts: Date.now(), itens });
-      UI.cot = cot.id;
-      toast(`${fcurto(fid)}: ${plural(nPrecos, 'preço lido', 'preços lidos')} na ${rfqNum(r.num)}${ant ? ' (trocou a planilha anterior dele)' : ''}`);
+      if (ant) apagarFotosResp(ant);
+      salvar('rfq', { ...(ant ? { id: ant.id } : {}), tipo: 'resp', cot: cot.id, f: fid, empresa: r.empresa, vendedor: r.vendedor, arquivo: file.name, recebido: hoje(), ts: Date.now(), itens, extras, ...(r.num && N(r.num) !== N(cot.num) ? { numPlanilha: r.num } : {}) });
+      if (fotos.length && servidorPronto) salvarFotos(fotos).catch(e => { console.error(e); toast('As fotos dos itens a mais não foram salvas: ' + e.message); });
+      UI.cot = cot.id; lidas.add(cot.id);
+      toast(`${fcurto(fid)}: ${plural(nPrecos, 'preço lido', 'preços lidos')} na ${rfqNum(cot.num)}${extras.length ? ' + ' + plural(extras.length, 'item a mais', 'itens a mais') : ''}${ant ? ' (trocou a planilha anterior dele)' : ''}`);
     } catch (e) { console.error(e); toast(file.name + ': ' + e.message); }
     render();
   }
+  avisarSemCotacao([...lidas]);
+}
+
+// Depois de subir: peças que nenhum fornecedor cotou (em branco ou 0,00) → aviso pra procurar outro fornecedor.
+function avisarSemCotacao(cids) {
+  const grupos = cids.map(id => S.rfq.find(x => x.id === id)).filter(Boolean).map(c => ({ c, faltam: compararCotacao(c).linhas.filter(l => !l.ofertas.length) })).filter(g => g.faltam.length);
+  if (!grupos.length) return;
+  modal({
+    titulo: 'Atenção',
+    html: `<p class="inteiro aviso-sem-cot"><b>Há itens que nenhum fornecedor cotou. Verifique!</b></p>
+      ${grupos.map(g => `<div class="inteiro"><span class="rotulo">${rfqNum(g.c.num)} · ${plural(g.faltam.length, 'peça sem preço', 'peças sem preço')}</span><ul class="lista-sem-cot">${g.faltam.map(l => `<li><b>${esc(l.it.cod || '—')}</b> ${esc(l.it.desc || '')}${l.it.marca ? ' · ' + esc(l.it.marca) : ''}</li>`).join('')}</ul></div>`).join('')}
+      <p class="inteiro dica" style="margin:0">Ficam destacadas em vermelho na comparação, pra procurar outros fornecedores.</p>`
+  });
 }
 
 /* ---------- Comparação ---------- */
@@ -226,7 +316,9 @@ function compararCotacao(cot) {
   });
   const porForn = {};
   linhas.forEach(l => { if (!l.ganhador) return; const g = porForn[l.ganhador] || (porForn[l.ganhador] = { n: 0, total: 0 }); g.n++; g.total += l.total; });
-  return { resps, linhas, porForn, total: linhas.reduce((s, l) => s + l.total, 0), economia: linhas.reduce((s, l) => s + l.economia, 0), semPreco: linhas.filter(l => !l.ofertas.length).length };
+  const extras = resps.flatMap(r => (r.extras || []).map(e => ({ ...e, f: r.f, total: N(e.p) * N(e.q) })));
+  extras.forEach(e => { const g = porForn[e.f] || (porForn[e.f] = { n: 0, total: 0 }); g.nx = (g.nx || 0) + 1; g.totalx = (g.totalx || 0) + e.total; });
+  return { resps, linhas, porForn, extras, totalExtras: extras.reduce((s, e) => s + e.total, 0), total: linhas.reduce((s, l) => s + l.total, 0), economia: linhas.reduce((s, l) => s + l.economia, 0), semPreco: linhas.filter(l => !l.ofertas.length).length };
 }
 
 /* ---------- Telas ---------- */
@@ -258,24 +350,40 @@ function vCotacao(cot) {
       ${o.neg ? (o.p0 ? `<s class="riscado">${fPreco(o.p0)}</s> ` : '') : ''}<b>${fPreco(o.p)}</b><button type="button" class="btn-preco" data-a="cotPreco" data-id="${ref}" title="Mudar o preço (negociação)" aria-label="Mudar o preço de ${esc(fcurto(r.f))}">✎</button>${o.neg ? ' <span class="selo neg">negociado</span>' : ''}${barato ? ' <span class="selo">mais barato</span>' : ''}<small>${[o.cf && 'cód. ' + esc(o.cf), o.pz && esc(o.pz) + ' dias', o.obs && esc(o.obs)].filter(Boolean).join(' · ')}</small></td>`;
   };
   const resumo = Object.entries(cmp.porForn).sort((a, b) => b[1].n - a[1].n || b[1].total - a[1].total);
+  const cardExtras = cmp.extras.length ? `<div class="card card-extras">
+    <div class="btn-row-h" style="justify-content:space-between;margin-bottom:10px"><h3 class="card-title" style="margin:0">Itens a mais · não estavam na cotação (${cmp.extras.length})</h3><span class="dica">O fornecedor cotou além da lista (pedido urgente, por telefone…). Não entram na comparação nem no total.</span></div>
+    <div class="table-wrap"><table class="fichas comparar extras"><thead><tr><th>Fornecedor</th><th>Foto</th><th>Descrição</th><th>Código deles</th><th class="tr">Qtd</th><th class="tr">Preço</th><th>Prazo</th><th>Obs.</th><th class="tr">Total</th></tr></thead><tbody>
+    ${cmp.extras.map(e => { const src = e.foto ? FOTOS[idFotoExtra(e)] : ''; return `<tr>
+      <td data-l="Fornecedor"><b class="ganhador">${esc(fcurto(e.f))}</b></td>
+      <td data-l="Foto">${src ? `<img class="foto" src="${src}" alt="Foto" loading="lazy">` : '<span class="foto-vazia sem">—</span>'}</td>
+      <td data-l="Descrição">${e.fora ? `<b>${esc(e.cod)}</b>${e.oem ? ' · ' + esc(e.oem) : ''} <span class="selo fora">não está nesta cotação</span>` : esc(e.desc || '—')}</td>
+      <td data-l="Código deles">${esc(e.cf || '—')}</td>
+      <td data-l="Qtd" class="tr">${N(e.q) ? fQ(N(e.q)) : '—'}</td>
+      <td data-l="Preço" class="tr">${N(e.p) ? `<b>${fPreco(e.p)}</b>` : '—'}</td>
+      <td data-l="Prazo">${e.pz ? esc(e.pz) + ' dias' : '—'}</td>
+      <td data-l="Obs.">${esc(e.obs || '')}</td>
+      <td data-l="Total" class="tr">${e.total ? fU(e.total) : '—'}</td></tr>`; }).join('')}
+    </tbody></table></div>
+  </div>` : '';
   const nItens = cot.itens.length;
   const cardResumo = resps.length ? `<div class="card">
     <h3 class="card-title">Resumo da cotação</h3>
-    <div class="tiles">${resumo.map(([fid, g]) => `<div class="tile"><span class="tile-rotulo">${esc(fcurto(fid))}</span><span class="tile-valor">${g.n} de ${nItens} ${nItens === 1 ? 'peça' : 'peças'}</span><span class="tile-sub">ganhando · ${fU(g.total)}</span></div>`).join('')}
-      <div class="tile bom"><span class="tile-rotulo">Total da cotação</span><span class="tile-valor">${fU(cmp.total)}</span><span class="tile-sub">${cmp.semPreco ? plural(cmp.semPreco, 'peça ficou sem preço', 'peças ficaram sem preço') : 'todas as peças com preço'}${cmp.economia > 0 ? ' · negociação economizou ' + fU(cmp.economia) : ''}</span></div></div>
+    <div class="tiles">${resumo.map(([fid, g]) => `<div class="tile"><span class="tile-rotulo">${esc(fcurto(fid))}</span><span class="tile-valor">${g.n} de ${nItens} ${nItens === 1 ? 'peça' : 'peças'}</span><span class="tile-sub">${g.n ? 'ganhando · ' + fU(g.total) : 'não ganha nenhuma peça'}${g.nx ? ` · <span class="txt-extra">+ ${plural(g.nx, 'item a mais', 'itens a mais')}</span>` : ''}</span></div>`).join('')}
+      <div class="tile bom"><span class="tile-rotulo">Total da cotação</span><span class="tile-valor">${fU(cmp.total)}</span><span class="tile-sub">${cmp.semPreco ? plural(cmp.semPreco, 'peça ficou sem preço', 'peças ficaram sem preço') : 'todas as peças com preço'}${cmp.economia > 0 ? ' · negociação economizou ' + fU(cmp.economia) : ''}${cmp.extras.length ? ` · <span class="txt-extra">itens a mais: ${fU(cmp.totalExtras)} (fora do total)</span>` : ''}</span></div></div>
   </div>` : '';
   return `${topo('Cotação ' + rfqNum(cot.num), `Gerada em ${fD(cot.criado)} · ${plural(cot.itens.length, 'peça', 'peças')}${(cot.marcas || []).length ? ' · ' + esc(cot.marcas.join(', ')) : ''}`,
     `<button class="btn blinha" data-a="cotVoltar">← Todas as cotações</button><button class="btn bo" data-a="cotSubir">⬆ Subir planilhas</button>`)}
   ${cardResumo}
   <div class="card">
     <h3 class="card-title">Respostas dos fornecedores (${resps.length})</h3>
-    ${resps.length ? `<div class="respostas">${resps.map(r => `<div class="resposta"><b>${esc(fcurto(r.f))}</b><span>${esc(r.empresa || F(r.f) && F(r.f).nome || '')}${r.vendedor ? ' · ' + esc(r.vendedor) : ''}</span><small>${esc(r.arquivo || '')} · recebida ${fD(r.recebido)} · ${plural(Object.values(r.itens || {}).filter(i => N(i.p) > 0).length, 'preço', 'preços')}</small><button class="icon-btn" data-a="cotDelResp" data-id="${esc(r.id)}" title="Tirar esta resposta" aria-label="Tirar esta resposta">✕</button></div>`).join('')}</div>`
+    ${resps.length ? `<div class="respostas">${resps.map(r => `<div class="resposta"><b>${esc(fcurto(r.f))}</b><span>${esc(r.empresa || F(r.f) && F(r.f).nome || '')}${r.vendedor ? ' · ' + esc(r.vendedor) : ''}</span><small>${esc(r.arquivo || '')} · recebida ${fD(r.recebido)} · ${plural(Object.values(r.itens || {}).filter(i => N(i.p) > 0).length, 'preço', 'preços')}${(r.extras || []).length ? ` · <span class="txt-extra">+ ${plural(r.extras.length, 'item a mais', 'itens a mais')}</span>` : ''}${r.numPlanilha ? ` · planilha dizia ${rfqNum(r.numPlanilha)}` : ''}</small><button class="icon-btn" data-a="cotDelResp" data-id="${esc(r.id)}" title="Tirar esta resposta" aria-label="Tirar esta resposta">✕</button></div>`).join('')}</div>`
       : '<div class="vazio">Nenhuma resposta ainda. Suba aqui as planilhas que os fornecedores devolverem preenchidas.</div>'}
   </div>
   ${resps.length ? `<div class="card">
     <div class="btn-row-h" style="justify-content:space-between;margin-bottom:10px"><h3 class="card-title" style="margin:0">Comparação de preços</h3><span class="dica">Verde = mais barato. Clique num preço pra escolher outro fornecedor naquela peça · ✎ muda o preço depois de negociar.</span></div>
+    ${cmp.semPreco ? `<div class="aviso-sem-cot faixa">⚠ Há ${plural(cmp.semPreco, 'item que nenhum fornecedor cotou', 'itens que nenhum fornecedor cotou')}. Verifique! Estão em vermelho: procure outros fornecedores pra ${cmp.semPreco === 1 ? 'ele' : 'eles'}.</div>` : ''}
     <div class="table-wrap"><table class="fichas comparar"><thead><tr><th>Foto</th><th>Nosso código</th><th>Marca</th><th>Descrição</th><th>Obs.</th><th class="tr">Qtd</th>${cabForn}<th>Ganhador</th><th class="tr">Total</th></tr></thead><tbody>
-    ${linhas.map(l => { const src = fotoDaFalta(l.it); return `<tr>
+    ${linhas.map(l => { const src = fotoDaFalta(l.it); return `<tr${l.ofertas.length ? '' : ' class="sem-cot"'}>
       <td data-l="Foto">${src ? `<img class="foto" src="${src}" alt="Foto" loading="lazy">` : '<span class="foto-vazia sem">—</span>'}</td>
       <td data-l="Nosso código"><b>${esc(l.it.cod || '—')}</b></td>
       <td data-l="Marca">${esc(l.it.marca || '')}</td>
@@ -283,11 +391,11 @@ function vCotacao(cot) {
       <td data-l="Obs.">${l.it.obs ? `<span class="obs-forn">${esc(l.it.obs)}</span>` : ''}</td>
       <td data-l="Qtd" class="tr">${N(l.it.q) ? fQ(N(l.it.q)) : '—'}</td>
       ${resps.map(r => celula(l, r)).join('')}
-      <td data-l="Ganhador">${l.ganhador ? `<b class="ganhador">${esc(fcurto(l.ganhador))}</b>${l.manual ? `<small class="td-sub">escolhido à mão · <button type="button" class="link-btn em-linha" data-a="cotAuto" data-id="${esc(cot.id)}|${esc(l.it.id)}">voltar pro mais barato</button></small>` : (l.baratos.length > 1 ? '<small class="td-sub">empate no preço</small>' : '')}` : '<span class="td-sub">sem preço</span>'}</td>
+      <td data-l="Ganhador">${l.ganhador ? `<b class="ganhador">${esc(fcurto(l.ganhador))}</b>${l.manual ? `<small class="td-sub">escolhido à mão · <button type="button" class="link-btn em-linha" data-a="cotAuto" data-id="${esc(cot.id)}|${esc(l.it.id)}">voltar pro mais barato</button></small>` : (l.baratos.length > 1 ? '<small class="td-sub">empate no preço</small>' : '')}` : '<b class="ninguem">Ninguém cotou</b><small class="td-sub">procurar outro fornecedor</small>'}</td>
       <td data-l="Total" class="tr">${l.total ? fU(l.total) : '—'}</td></tr>`; }).join('')}
     </tbody></table></div>
   </div>
-  </div>` : ''}
+  ${cardExtras}` : ''}
   <div class="btn-row-h" style="justify-content:flex-end"><button class="btn bperigo" data-a="cotDel" data-id="${esc(cot.id)}">Excluir esta cotação</button></div>`;
 }
 
@@ -349,12 +457,12 @@ const A_COT = {
   cotAuto: v => { const [cid, iid] = v.split('|'), c = S.rfq.find(x => x.id === cid); if (!c) return; const escolha = { ...(c.escolha || {}) }; delete escolha[iid]; salvar('rfq', { ...c, escolha }); render(); },
   cotPreco: v => janelaPreco(v),
   cotPrecoOriginal: v => { gravarPreco(v, null); fecharModal(); render(); },
-  cotDelResp: id => { const r = S.rfq.find(x => x.id === id); if (!r) return; confirmar('Tirar esta resposta?', `Os preços de <b>${esc(fcurto(r.f))}</b> saem desta cotação. Dá pra subir a planilha de novo depois.`, 'Tirar', async () => { excluir('rfq', id); render(); }); },
+  cotDelResp: id => { const r = S.rfq.find(x => x.id === id); if (!r) return; confirmar('Tirar esta resposta?', `Os preços de <b>${esc(fcurto(r.f))}</b> saem desta cotação. Dá pra subir a planilha de novo depois.`, 'Tirar', async () => { apagarFotosResp(r); excluir('rfq', id); render(); }); },
   cotDel: id => {
     const c = S.rfq.find(x => x.id === id && x.tipo === 'cot'); if (!c) return;
     const num = rfqNum(c.num), ids = new Set((c.itens || []).map(it => it.id));
     const naLista = FALTAS().filter(x => ids.has(x.id));
-    const apagarCotacao = () => { firmarNumero(c.num); RESPS(id).forEach(r => excluir('rfq', r.id)); excluir('rfq', id); UI.cot = null; render(); };
+    const apagarCotacao = () => { firmarNumero(c.num); RESPS(id).forEach(r => { apagarFotosResp(r); excluir('rfq', r.id); }); excluir('rfq', id); UI.cot = null; render(); };
     if (!naLista.length) { confirmar('Excluir a cotação ' + num + '?', 'A cotação e as respostas dos fornecedores serão apagadas. As peças dela já não estão na pré-cotação.', 'Excluir', async () => apagarCotacao()); return; }
     const pc = plural(naLista.length, 'peça', 'peças');
     modal({

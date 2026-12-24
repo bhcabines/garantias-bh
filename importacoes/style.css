@@ -328,6 +328,17 @@ table.comparar .riscado{color:#999;font-size:.78rem;margin-right:2px}
 table.comparar .selo.neg{color:var(--orange)}
 .btn-preco{background:none;border:0;padding:0 3px;margin-left:3px;color:#aaa;font-size:.82rem;cursor:pointer;vertical-align:1px}
 .btn-preco:hover{color:var(--orange)}
+table.comparar tr.sem-cot td{background:#fef2f2}
+table.comparar tr.sem-cot td:first-child{box-shadow:inset 4px 0 0 #dc2626}
+table.comparar .ninguem{color:#b91c1c;display:block}
+.aviso-sem-cot{color:#b91c1c;font-size:.92rem}
+.aviso-sem-cot.faixa{background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:9px 12px;margin-bottom:10px;font-weight:600;font-size:.84rem}
+.lista-sem-cot{margin:4px 0 0;padding-left:18px;font-size:.84rem;line-height:1.55;max-height:220px;overflow:auto}
+.card-extras{border-color:#bfdbfe;box-shadow:inset 4px 0 0 #3b82f6}
+.card-extras .card-title{color:#1d4ed8}
+table.comparar.extras td{background:#eff6ff}
+table.comparar .selo.fora{color:#1d4ed8}
+.txt-extra{color:#1d4ed8;font-weight:600}
 table.comparar td.preco b,table.comparar td.tr{white-space:nowrap}
 table.comparar .ganhador{color:var(--orange)}
 .obs-forn{display:inline-block;background:#fde0e0;color:#b91c1c;font-weight:700;font-size:.74rem;padding:2px 7px;border-radius:6px}

@@ -372,6 +372,7 @@ const SENHA_PLANILHA = 'BHCabines';
 const TITULO_MARCA = m => m === 'Diversos' ? 'OTHER BRANDS (VARIOUS)' : MARCA_EN[m].toUpperCase() + ' PARTS';
 
 // Planilha genérica: serve pra mandar a vários fornecedores (não leva o nome de nenhum).
+const TITULO_EXTRAS = 'ADDITIONAL ITEMS (not in this quotation)', LINHAS_EXTRAS = 10;
 async function baixarPlanilhaCotacao(linhas, marcasNoNome, num) {
   const EJ = await loadExcelJS();
   const wb = new EJ.Workbook();
@@ -410,9 +411,9 @@ async function baixarPlanilhaCotacao(linhas, marcasNoNome, num) {
     ws.getRow(r).height = 22;
   });
   ws.mergeCells(`A5:${ult}5`);
-  Object.assign(ws.getCell('A5'), { value: 'Please write your company name and salesperson name above, then fill in the yellow columns: your part code, unit price (USD, FOB), production lead time and remarks. Please check "Our notes": it tells the exact version we need. The other cells are locked. Thank you!' }).font = { italic: true, size: 10, color: { argb: 'FF666666' } };
+  Object.assign(ws.getCell('A5'), { value: 'Please write your company name and salesperson name above, then fill in the yellow columns: your part code, unit price (USD, FOB), production lead time and remarks. Please check "Our notes": it tells the exact version we need. Leave the price blank if you do not have the part. Extra parts not in the list go in the blue area at the end. The other cells are locked. Thank you!' }).font = { italic: true, size: 10, color: { argb: 'FF666666' } };
   ws.getCell('A5').alignment = { wrapText: true, vertical: 'middle' };
-  ws.getRow(5).height = 30;
+  ws.getRow(5).height = 44;
   ws.getRow(1).height = 24;
 
   const cab = ws.getRow(6);
@@ -468,8 +469,48 @@ async function baixarPlanilhaCotacao(linhas, marcasNoNome, num) {
     r++;
     }
   }
-  // Trava a folha: o fornecedor só escreve nas colunas amarelas (pode alargar coluna/linha pra ler).
-  await ws.protect(SENHA_PLANILHA, { selectLockedCells: true, selectUnlockedCells: true, formatColumns: true, formatRows: true, spinCount: 1000 });
+  // Itens a mais: área azul no fim com linhas em branco liberadas, pro fornecedor cotar peças que não estão na lista
+  // (pedido urgente feito por telefone). Excel sem macro não tem botão que cria linha; ele pode inserir linhas aqui.
+  const AZUL = 'FFDBEAFE', AZUL_ESC = 'FF1D4ED8', AZUL_MED = 'FF3B82F6';
+  r++;
+  ws.mergeCells(`A${r}:${ult}${r}`);
+  const tx = ws.getCell('A' + r);
+  tx.value = TITULO_EXTRAS + '   ·   Only if you are also quoting parts that are NOT in the list above: describe the part, paste its photo in the Photo cell and fill in the blue cells. Need more lines? Insert rows inside this blue area.';
+  tx.font = { bold: true, size: 11, color: { argb: 'FFFFFFFF' } };
+  tx.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AZUL_ESC } };
+  tx.alignment = { vertical: 'middle', horizontal: 'left', wrapText: true, indent: 1 };
+  ws.getRow(r).height = 36;
+  r++;
+  const cabX = ws.getRow(r);
+  cabX.values = ['+', 'Photo', 'Part description / OEM code', '', '', '', 'Qty', 'Your part code', 'Unit price (USD)', 'Lead time (days)', 'Remarks'];
+  ws.mergeCells(`C${r}:F${r}`);
+  for (let j = 1; j < COL.length; j++) {
+    const c = cabX.getCell(j);
+    c.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AZUL_MED } };
+    c.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    c.border = borda;
+  }
+  cabX.height = 30;
+  r++;
+  for (let i = 0; i < LINHAS_EXTRAS; i++, r++) {
+    const row = ws.getRow(r);
+    row.values = ['+', '', '', '', '', '', '', '', '', '', '', 'extra'];
+    ws.mergeCells(`C${r}:F${r}`);
+    row.height = 40;
+    for (let j = 1; j < COL.length; j++) {
+      const c = row.getCell(j);
+      c.border = borda;
+      c.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+      if (j === 1) { c.font = { bold: true, size: 14, color: { argb: AZUL_ESC } }; continue; }
+      c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: AZUL } };
+      c.protection = { locked: false };
+    }
+    row.getCell(7).numFmt = '#,##0';
+    row.getCell(9).numFmt = '#,##0.00##';
+  }
+  // Trava a folha: o fornecedor só escreve nas células amarelas e azuis (pode alargar coluna/linha, inserir linha e colar foto).
+  await ws.protect(SENHA_PLANILHA, { selectLockedCells: true, selectUnlockedCells: true, formatColumns: true, formatRows: true, insertRows: true, spinCount: 1000 });
   const nome = ['Cotacao', 'BH_Cabines', rfqNum(num), ...(marcasNoNome ? [marcasNoNome.join('-')] : []), hoje()].join('_').replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx';
   const buf = await wb.xlsx.writeBuffer();
   baixarArquivo(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nome);
