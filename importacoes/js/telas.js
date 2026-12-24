@@ -68,12 +68,21 @@ function campos(lista, d) {
 
 /* ---------- Painel ---------- */
 
-function cartaoKanban(p) {
+function cartaoKanban(p, filho) {
   const f = fin(p), late = atrasado(p);
   const quando = ['trans', 'porto'].includes(p.status) && p.eta ? 'Chega ' + fD(p.eta)
     : ['env', 'prod', 'emb'].includes(p.status) && p.prazoEntrega ? 'Prazo ' + fD(p.prazoEntrega)
     : p.status === 'entr' ? 'Entregue ' + fD(p.datas && p.datas.entr) : '';
-  return `<button class="kb-card${late ? ' atrasado' : ''}" data-a="ped" data-id="${esc(p.id)}"><b>${esc(p.num)}</b><small>${esc(fcurto(p.fornecedorId))}</small><small class="num">${fU(f.fob)}</small>${quando ? `<small>${esc(quando)}</small>` : ''}${late ? '<small class="kb-alerta">⚠ atrasado</small>' : ''}</button>`;
+  return `<button class="kb-card${late ? ' atrasado' : ''}${filho ? ' kb-filho' : ''}" data-a="ped" data-id="${esc(p.id)}"><b>${esc(p.num).replace(/_/g, '_<wbr>')}</b>${p.cotNum && !filho && !/^Order_/.test(p.num || '') ? `<small>Cotação ${rfqNum(p.cotNum)}</small>` : ''}<small>${esc(fcurto(p.fornecedorId))}</small><small class="num">${fU(f.fob)}</small>${quando ? `<small>${esc(quando)}</small>` : ''}${late ? '<small class="kb-alerta">⚠ atrasado</small>' : ''}</button>`;
+}
+
+// No painel, os pedidos da mesma cotação viram um cartão só; clicar abre os pedidos dela
+function cartaoGrupoKanban(g) {
+  const aberto = !!UI.gp[g.cot], atras = g.ps.some(atrasado);
+  return `<button class="kb-card kb-grupo${atras ? ' atrasado' : ''}${aberto ? ' aberto' : ''}" data-a="grupoPed" data-id="${esc(g.cot)}" aria-expanded="${aberto}"><b><span class="seta-grupo">${aberto ? '▾' : '▸'}</span>${g.num ? rfqNum(g.num) : 'Cotação'}</b><small>${plural(g.ps.length, 'pedido', 'pedidos')}</small><small>${esc(g.ps.map(p => fcurto(p.fornecedorId)).join(', '))}</small><small class="num">${fU(soma(g.ps, p => fin(p).fob))}</small>${atras ? '<small class="kb-alerta">⚠ atrasado</small>' : ''}</button>${aberto ? `<div class="kb-filhos">${g.ps.map(p => cartaoKanban(p, true)).join('')}</div>` : ''}`;
+}
+function cartoesKanban(ps) {
+  return blocosPedidos(ps).map(b => !b.cot ? cartaoKanban(b.p) : b.ps.length === 1 ? cartaoKanban(b.ps[0]) : cartaoGrupoKanban(b)).join('');
 }
 
 function vPainel() {
@@ -101,7 +110,7 @@ function vPainel() {
   const colunas = ETAPAS.map(([k, l]) => {
     const ps = S.pedidos.filter(p => etK(p.status) === k && (k !== 'entr' || !(p.datas && p.datas.entr) || dias(p.datas.entr) >= -45));
     larguras.push(ps.length ? 'minmax(150px,1.6fr)' : 'minmax(100px,1fr)');
-    return `<div class="kb-col et-${k}${ps.length ? '' : ' kb-col-vazia'}"><div class="kb-head"><span>${l.replace(/\//g, "/<wbr>")}</span><span class="kb-n">${ps.length}</span></div><div class="kb-lane">${ps.length ? ps.map(cartaoKanban).join('') : '<div class="kb-vazio">—</div>'}</div></div>`;
+    return `<div class="kb-col et-${k}${ps.length ? '' : ' kb-col-vazia'}"><div class="kb-head"><span>${l.replace(/\//g, "/<wbr>")}</span><span class="kb-n">${ps.length}</span></div><div class="kb-lane">${ps.length ? cartoesKanban(ps) : '<div class="kb-vazio">—</div>'}</div></div>`;
   }).join('');
   return `${notaExemplos()}
   ${topo(esc(titulo), `${plural(ativos.length, 'pedido em andamento', 'pedidos em andamento')} · câmbio de referência ${fX(N(S.aj.cambio))} (muda em Ajustes)`, '<button class="btn bo" data-a="novoPed">+ Novo pedido</button>')}
@@ -111,7 +120,7 @@ function vPainel() {
     ${tile('Em trânsito ou no porto', caminho, 'cargas a caminho')}
     ${tile('Garantias abertas', gA.length, gC ? fU(gC) + ' a recuperar' : 'nada a recuperar', gA.length ? 'ruim' : '')}
   </div>
-  <div class="card"><h3 class="card-title">Pedidos por etapa <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">clique num pedido para abrir · entregues somem depois de 45 dias</span></h3>
+  <div class="card"><h3 class="card-title">Pedidos por etapa <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">clique num pedido para abrir · pedidos da mesma cotação ficam juntos, clique para ver · entregues somem depois de 45 dias</span></h3>
     <div class="kanban-wrap"><div class="kanban${/kb-card/.test(colunas) ? '' : ' kanban-sem-pedidos'}" style="grid-template-columns:${larguras.join(' ')}">${colunas}</div></div>
   </div>
   <div class="grid2">

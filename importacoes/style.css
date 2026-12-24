@@ -139,6 +139,10 @@ input[type=checkbox]{width:auto;accent-color:var(--orange)}
 .kb-card b{display:block;font-size:.82rem}
 .kb-card small{display:block;font-size:.72rem;color:#777;line-height:1.35;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .kb-card .kb-alerta{color:var(--bad-txt);font-weight:700;white-space:normal}
+.kb-card b{overflow-wrap:break-word}
+.kb-grupo{background:#fff7ed}
+.kb-grupo .seta-grupo{margin-right:4px;color:var(--orange)}
+.kb-filhos{display:flex;flex-direction:column;gap:6px;margin:-4px 0 0 10px;padding-left:8px;border-left:2px dashed #fdba74}
 .kb-vazio{font-size:.7rem;color:#aaa;text-align:center;padding:8px 0}
 .grid2{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:20px;align-items:start}
 .grid2-igual{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;align-items:start}
