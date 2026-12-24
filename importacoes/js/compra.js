@@ -12,6 +12,30 @@ const loadPDF = async () => {
   return window.jspdf.jsPDF;
 };
 
+// Número do pedido gerado pela cotação: Order_BHC_0005_001, Order_BHC_0005_002… (recomeça em cada cotação).
+// O maior já usado fica guardado na cotação (pedSeq): pedido excluído não libera o número.
+const numPedido = (cotNum, seq) => 'Order_' + rfqNum(cotNum).replace('-', '_') + '_' + String(seq).padStart(3, '0');
+const seqDoNum = n => { const m = String(n || '').match(/^Order_BHC_\d+_(\d+)$/); return m ? +m[1] : 0; };
+const ultimoSeq = c => Math.max(N(c.pedSeq), ...S.pedidos.filter(p => p.cot === c.id).map(p => seqDoNum(p.num)));
+
+// Pedidos gerados antes desse formato (IMP-2026-001…) ganham o número novo, uma vez só.
+let renumerando = false;
+function renumerarPedidosDeCotacao() {
+  if (renumerando || !carregado || !servidorPronto || semAcesso) return;
+  const velhos = S.pedidos.filter(p => p.cot && !/^Order_/.test(p.num || ''));
+  if (!velhos.length) return;
+  renumerando = true;
+  try {
+    [...new Set(velhos.map(p => p.cot))].forEach(cid => {
+      let c = S.rfq.find(x => x.id === cid && x.tipo === 'cot'); if (!c) return;
+      let seq = ultimoSeq(c);
+      velhos.filter(p => p.cot === cid).sort((a, b) => String(a.num).localeCompare(String(b.num))).forEach(p => { seq++; salvar('pedidos', { ...p, num: numPedido(c.num, seq) }); });
+      salvar('rfq', { ...c, pedSeq: seq });
+    });
+    render();
+  } finally { renumerando = false; }
+}
+
 // Pedidos já gerados desta cotação (só os que ainda existem na aba Pedidos), por fornecedor.
 function pedidosDaCotacao(c) {
   const r = {};
@@ -91,9 +115,10 @@ function formPedidosCompra(cid) {
           ...pl.itens.map(({ l, o, urg }) => { const pr = produtoDaPeca(l.it, o.cf, fotos); return { produtoId: pr.id, q: N(l.it.q), preco: o.p, ii: N(pr.ii), ipi: N(pr.ipi), cf: o.cf || '', obs: l.it.obs || '', urg, linha: l.it.id }; }),
           ...pl.extras.map(({ e, urg }) => { const pr = produtoDoExtra(e, fotos); return { produtoId: pr.id, q: N(e.q), preco: N(e.p), ii: N(pr.ii), ipi: N(pr.ipi), cf: e.cf || '', obs: e.obs || '', urg, extra: 1, desc: e.desc || '' }; })
         ];
-        const ped = salvar('pedidos', { num: proximoNumero(), data: hoje(), status: 'env', datas: { env: hoje() }, incoterm: f.incoterm || 'FOB', fornecedorId: pl.g.fid, condPgto: f.condPgto || '', itens, pagamentos: [], cot: c.id, cotNum: c.num, obs: 'Gerado da cotação ' + rfqNum(c.num) });
+        const seq = ultimoSeq(cot) + 1;
+        const ped = salvar('pedidos', { num: numPedido(c.num, seq), data: hoje(), status: 'env', datas: { env: hoje() }, incoterm: f.incoterm || 'FOB', fornecedorId: pl.g.fid, condPgto: f.condPgto || '', itens, pagamentos: [], cot: c.id, cotNum: c.num, obs: 'Gerado da cotação ' + rfqNum(c.num) });
         feitos.push(ped);
-        cot = salvar('rfq', { ...cot, pedidos: { ...(cot.pedidos || {}), [pl.g.fid]: ped.id }, efetivada: cot.efetivada || hoje() });
+        cot = salvar('rfq', { ...cot, pedidos: { ...(cot.pedidos || {}), [pl.g.fid]: ped.id }, pedSeq: seq, efetivada: cot.efetivada || hoje() });
         pl.itens.forEach(({ l }) => { const x = S.rfq.find(r => r.id === l.it.id && r.tipo === 'falta'); if (x && situ(x) !== 'ok') salvar('rfq', { ...x, situ: 'ok' }); });
       }
       if (fotos.length && servidorPronto) salvarFotos(fotos).catch(e => { console.error(e); toast('As fotos não foram copiadas pros produtos: ' + e.message); });
@@ -147,7 +172,7 @@ function formPedidosCompra(cid) {
 const fUSD = v => 'USD ' + N(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const fQen = v => N(v).toLocaleString('en-US', { maximumFractionDigits: 2 });
 
-async function baixarPedidoCompra(p) {
+async function montarPedidoCompra(p) {
   const jsPDF = await loadPDF();
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const W = doc.internal.pageSize.getWidth(), M = 12;
@@ -230,12 +255,29 @@ async function baixarPedidoCompra(p) {
   }
   // Order_BHC-0001_Ningbo_Auto_Parts_Co_Ltd.pdf (pedido sem cotação: usa o número do pedido)
   const limpo = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9-]+/g, '_').replace(/^_+|_+$/g, '');
-  const nome = ['Order', p.cotNum ? rfqNum(p.cotNum) : limpo(p.num), limpo(f.nome || f.apelido) || 'Supplier'].join('_') + '.pdf';
+  // Order_BHC_0005_001_Ningbo_Auto_Parts_Co_Ltd.pdf (pedido feito à mão: Order_IMP-2026-001_…)
+  const nome = [/^Order_/.test(p.num || '') ? limpo(p.num) : 'Order_' + limpo(p.num), limpo(f.nome || f.apelido) || 'Supplier'].join('_') + '.pdf';
+  return { doc, nome };
+}
+async function baixarPedidoCompra(p) {
+  const { doc, nome } = await montarPedidoCompra(p);
   baixarArquivo(doc.output('blob'), nome);
   return nome;
+}
+// Abre o PDF numa aba nova, só pra ver (sem baixar). A aba é aberta já no clique, senão o navegador bloqueia.
+async function verPedidoCompra(p) {
+  const w = window.open('', '_blank');
+  if (w) { try { w.document.title = p.num; w.document.body.innerHTML = '<p style="font:16px sans-serif;padding:24px;color:#666">Montando o pedido ' + esc(p.num) + '…</p>'; } catch (e) { /* outra origem */ } }
+  try {
+    const { doc } = await montarPedidoCompra(p);
+    const url = URL.createObjectURL(doc.output('blob'));
+    if (w && !w.closed) w.location.href = url; else window.open(url, '_blank');
+    setTimeout(() => URL.revokeObjectURL(url), 120000);
+  } catch (e) { if (w && !w.closed) w.close(); throw e; }
 }
 
 const A_COMPRA = {
   pcGerar: id => formPedidosCompra(id),
+  pcVer: async id => { const p = PED(id); if (!p) return; try { await verPedidoCompra(p); } catch (e) { console.error(e); toast('Não consegui abrir o PDF: ' + e.message); } },
   pcPdf: async id => { const p = PED(id); if (!p) return; toast('Montando o PDF…'); try { const n = await baixarPedidoCompra(p); toast('Baixado: ' + n); } catch (e) { console.error(e); toast('Não consegui gerar o PDF: ' + e.message); } }
 };

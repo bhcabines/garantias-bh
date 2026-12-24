@@ -225,6 +225,7 @@ async function carregarTudo(silencioso) {
   if (!temPendentes()) sync('✓ Atualizado', 'bom');
   if (silencioso) renderFundo(); else render();
   catalogarPecas();
+  if (typeof renumerarPedidosDeCotacao === 'function') renumerarPedidosDeCotacao();
 }
 
 async function conferirMudancas() {
