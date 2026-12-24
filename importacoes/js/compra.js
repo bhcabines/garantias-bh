@@ -4,6 +4,8 @@
    Peça urgente: guarda a quantidade mínima pra envio imediato (urg) e sai destacada no PDF
    ("URGENTLY - X units"). O PDF vai em inglês, pro fornecedor. */
 
+const chaveBusca = vs => vs.map(v => String(v || '')).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
 const loadPDF = async () => {
   await carregarScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js', () => window.jspdf && window.jspdf.jsPDF);
   await carregarScript('https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js', () => window.jspdf && window.jspdf.jsPDF.API.autoTable);
@@ -46,14 +48,21 @@ function formPedidosCompra(cid) {
   const semPreco = cmp.linhas.filter(l => !l.ofertas.length);
   const urg = (id, q) => `<span class="pc-urg" id="urg_${esc(id)}" hidden>Qtd mínima p/ envio imediato <input class="tbl-input curto" name="uq_${esc(id)}" inputmode="decimal" aria-label="Quantidade urgente"> de ${fQ(N(q))}</span>`;
   const linhaPeca = (id, txt, q) => `<div class="pc-linha"><label class="check"><input type="checkbox" name="u_${esc(id)}"> <span>${txt}</span> <span class="pc-tag-urg">urgente</span></label>${urg(id, q)}</div>`;
+  // todas as peças ganhas, pra busca das urgentes (não lista tudo: pode ter pedido com mais de 100 itens)
+  const pecas = gs.flatMap(g => g.itens.map(({ l, o }) => ({ id: l.it.id, it: l.it, o, f: g.fid, txt: chaveBusca([l.it.cod, l.it.desc, l.it.oem, l.it.obs, l.it.marca, o.cf, fcurto(g.fid)]) })));
+  const urgentes = new Map();   // id → peça
   modal({
     titulo: 'Pedidos de compra · ' + rfqNum(c.num), larga: true, botao: 'Gerar pedidos e baixar PDF', semFoco: true,
     html: `<p class="inteiro" style="font-size:.88rem;line-height:1.5;margin:0">Vai gerar <b>um pedido por fornecedor</b>, com os preços negociados. Cada pedido entra na aba Pedidos e sai em PDF, em inglês, pra mandar ao fornecedor.</p>
-      <div class="field inteiro"><span class="rotulo">Há alguma peça com mais urgência? <span class="rot-dica">· marque a peça e diga a quantidade mínima pra envio imediato</span></span>
+      <div class="field inteiro"><span class="rotulo">Há alguma peça com mais urgência? <span class="rot-dica">· procure a peça e diga a quantidade mínima pra envio imediato</span></span>
+        <input type="search" id="pcBusca" class="busca" placeholder="Procurar peça urgente: código, descrição, original, código do fornecedor…" autocomplete="off" aria-label="Procurar peça urgente">
+        <div id="pcRes" class="pc-res"></div>
+        <div id="pcUrg" class="pc-urgentes"><span class="dica">Nenhuma peça urgente.</span></div>
+      </div>
+      <div class="field inteiro"><span class="rotulo">Pedidos que vão ser gerados</span>
       ${gs.map(g => {
         const tot = g.itens.reduce((s, x) => s + x.o.p * N(x.l.it.q), 0);
         return `<div class="pc-grupo"><div class="pc-grupo-tit"><b>${esc(fcurto(g.fid))}</b> · ${g.itens.length ? plural(g.itens.length, 'peça ganha', 'peças ganhas') : 'só itens a mais (marque o que quer comprar)'}${tot ? ' · ' + fU(tot) : ''}</div>
-          ${g.itens.map(({ l, o }) => linhaPeca(l.it.id, `<b>${esc(l.it.cod || '—')}</b> ${esc(l.it.desc || '')} · ${fQ(N(l.it.q))} un. × ${fPreco(o.p)}`, l.it.q)).join('')}
           ${g.extras.map(e => `<div class="pc-linha pc-extra"><label class="check"><input type="checkbox" name="x_${esc(e.id)}"> <span>Incluir no pedido: <b>${esc(e.fora ? e.cod : (e.desc || e.cf || 'item'))}</b>${N(e.q) ? ' · ' + fQ(N(e.q)) + ' un.' : ''}${N(e.p) ? ' × ' + fPreco(e.p) : ''}</span> <span class="selo-extra">item a mais</span></label>
             <div id="xi_${esc(e.id)}" hidden>${linhaPeca(e.id, 'Esta também é urgente', e.q)}</div></div>`).join('')}
         </div>`;
@@ -93,8 +102,34 @@ function formPedidosCompra(cid) {
       toast(`${plural(feitos.length, 'pedido gerado', 'pedidos gerados')}: ${feitos.map(p => p.num + ' (' + fcurto(p.fornecedorId) + ')').join(', ')}`);
     }
   });
-  // marcar "urgente" mostra a quantidade; marcar "incluir" mostra a opção de urgência do item a mais
-  $('#mform').addEventListener('change', e => {
+  const form = $('#mform'), busca = $('#pcBusca'), res = $('#pcRes'), lista = $('#pcUrg');
+  const rotulo = x => `<b>${esc(x.it.cod || '—')}</b> ${esc(x.it.desc || '')}<small>${esc(fcurto(x.f))} · ${fQ(N(x.it.q))} un. × ${fPreco(x.o.p)}${x.o.cf ? ' · cód. forn. ' + esc(x.o.cf) : ''}${x.it.oem ? ' · original ' + esc(x.it.oem) : ''}</small>`;
+  const achados = () => { const t = chaveBusca([busca.value]).split(' ').filter(Boolean); return t.length ? pecas.filter(x => !urgentes.has(x.id) && t.every(k => x.txt.includes(k))) : []; };
+  const mostrarRes = () => {
+    const a = achados(), t = busca.value.trim();
+    res.innerHTML = !t ? '' : a.length ? a.slice(0, 8).map(x => `<button type="button" class="pc-achado" data-pcadd="${esc(x.id)}"><span>${rotulo(x)}</span><span class="pc-tag-urg">+ urgente</span></button>`).join('') + (a.length > 8 ? `<span class="dica">e mais ${a.length - 8}… escreva mais pra filtrar</span>` : '')
+      : '<span class="dica">Nenhuma peça com esse texto (ou já está nas urgentes).</span>';
+  };
+  const mostrarUrg = () => {
+    const vals = {}; lista.querySelectorAll('input[name^="uq_"]').forEach(i => { vals[i.name] = i.value; });
+    lista.innerHTML = urgentes.size ? [...urgentes.values()].map(x => `<div class="pc-urg-item"><input type="hidden" name="u_${esc(x.id)}" value="1"><span class="pc-urg-txt">${rotulo(x)}</span>
+        <label class="pc-urg">Qtd mínima p/ envio imediato <input class="tbl-input curto" name="uq_${esc(x.id)}" inputmode="decimal" value="${esc(vals['uq_' + x.id] || '')}" aria-label="Quantidade urgente de ${esc(x.it.cod || '')}"> de ${fQ(N(x.it.q))}</label>
+        <button type="button" class="icon-btn" data-pcdel="${esc(x.id)}" title="Tirar das urgentes" aria-label="Tirar das urgentes">✕</button></div>`).join('')
+      : '<span class="dica">Nenhuma peça urgente.</span>';
+  };
+  const adicionar = id => { const x = pecas.find(p => p.id === id); if (!x) return; urgentes.set(id, x); busca.value = ''; mostrarRes(); mostrarUrg(); const q = lista.querySelector('[name="uq_' + CSS.escape(id) + '"]'); if (q) q.focus(); };
+  busca.addEventListener('input', mostrarRes);
+  // Enter na busca não envia o formulário: se só uma peça bate, ela já entra nas urgentes
+  busca.addEventListener('keydown', e => { if (e.key !== 'Enter') return; e.preventDefault(); const a = achados(); if (a.length === 1) adicionar(a[0].id); });
+  lista.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.name && e.target.name.startsWith('uq_')) { e.preventDefault(); busca.focus(); } });
+  form.addEventListener('click', e => {
+    const a = e.target.closest('[data-pcadd]'), d = e.target.closest('[data-pcdel]');
+    if (a) adicionar(a.dataset.pcadd);
+    if (d) { urgentes.delete(d.dataset.pcdel); mostrarUrg(); mostrarRes(); }
+  });
+  setTimeout(() => busca.focus(), 30);
+  // itens a mais: marcar "incluir" mostra a opção de urgência dele
+  form.addEventListener('change', e => {
     const n = e.target.name || '';
     if (n.startsWith('u_')) { const s = $('#urg_' + CSS.escape(n.slice(2))); if (s) { s.hidden = !e.target.checked; if (e.target.checked) s.querySelector('input').focus(); } }
     if (n.startsWith('x_')) { const s = $('#xi_' + CSS.escape(n.slice(2))); if (s) s.hidden = !e.target.checked; }
