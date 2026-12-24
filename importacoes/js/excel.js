@@ -511,7 +511,8 @@ async function baixarPlanilhaCotacao(linhas, marcasNoNome, num) {
   }
   // Trava a folha: o fornecedor só escreve nas células amarelas e azuis (pode alargar coluna/linha, inserir linha e colar foto).
   await ws.protect(SENHA_PLANILHA, { selectLockedCells: true, selectUnlockedCells: true, formatColumns: true, formatRows: true, insertRows: true, spinCount: 1000 });
-  const nome = ['Cotacao', 'BH_Cabines', rfqNum(num), ...(marcasNoNome ? [marcasNoNome.join('-')] : []), hoje()].join('_').replace(/[\\/:*?"<>|\s]+/g, '_') + '.xlsx';
+  // nome em inglês, que vai pro fornecedor: Quotation_BHC-0001_BH_Cabines.xlsx
+  const nome = 'Quotation_' + rfqNum(num) + '_BH_Cabines.xlsx';
   const buf = await wb.xlsx.writeBuffer();
   baixarArquivo(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), nome);
   return nome;
