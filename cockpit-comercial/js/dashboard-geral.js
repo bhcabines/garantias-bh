@@ -28,21 +28,35 @@ Cockpit.DashboardGeral = (function () {
   /* ---------------------------------------------------------------------
      FILTROS
      --------------------------------------------------------------------- */
+  // Mês comercial de hoje (do dia 28 em diante já é o mês seguinte): { mes, ano }.
+  function mesComercialHoje() {
+    const h = new Date();
+    const iso = h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0');
+    const p = Cockpit.Calc.mesComercialDaData(iso).split('-');
+    return { mes: String(Number(p[1])), ano: p[0] };
+  }
+
   function populateFiltros() {
     const selMes = document.getElementById('filtroMes');
     const selAno = document.getElementById('filtroAno');
     const selVend = document.getElementById('filtroVendedor');
     const hoje = new Date();
+    const atual = mesComercialHoje();
 
-    const mesAtual = selMes.value || String(hoje.getMonth() + 1);
+    const mesAtual = selMes.value || atual.mes;
     selMes.innerHTML = MESES.map(function (m, i) { return '<option value="' + (i + 1) + '">' + m + '</option>'; }).join('');
     selMes.value = mesAtual;
 
     const vendas = Cockpit.State.getVendas();
+    // Anos: o de agora, o do mês comercial, o próximo (pra ver metas planejadas),
+    // os que têm vendas e os que têm metas salvas.
     const anos = {};
     anos[hoje.getFullYear()] = true;
-    vendas.forEach(function (r) { if (r.data) anos[String(r.data).slice(0, 4)] = true; });
-    const anoAtual = selAno.value || String(hoje.getFullYear());
+    anos[atual.ano] = true;
+    anos[hoje.getFullYear() + 1] = true;
+    vendas.forEach(function (r) { if (r.data) anos[Cockpit.Calc.mesComercialDaData(r.data).slice(0, 4)] = true; });
+    Object.keys(Cockpit.State.getConfig()).forEach(function (k) { if (/^\d{4}-/.test(k)) anos[k.slice(0, 4)] = true; });
+    const anoAtual = selAno.value || atual.ano;
     selAno.innerHTML = Object.keys(anos).sort().reverse().map(function (a) { return '<option value="' + a + '">' + a + '</option>'; }).join('');
     selAno.value = anoAtual;
 
@@ -68,9 +82,9 @@ Cockpit.DashboardGeral = (function () {
       document.getElementById(id).addEventListener('change', render);
     });
     document.getElementById('btnLimparFiltros').addEventListener('click', function () {
-      const hoje = new Date();
-      document.getElementById('filtroMes').value = hoje.getMonth() + 1;
-      document.getElementById('filtroAno').value = hoje.getFullYear();
+      const atual = mesComercialHoje();
+      document.getElementById('filtroMes').value = atual.mes;
+      document.getElementById('filtroAno').value = atual.ano;
       document.getElementById('filtroVendedor').value = '';
       document.getElementById('filtroSetor').value = '';
       render();
