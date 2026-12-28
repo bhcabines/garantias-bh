@@ -68,6 +68,23 @@ Cockpit.State = (function () {
     localStorage.setItem(LS_VENDAS, JSON.stringify(arr || []));
   }
 
+  // Versões anteriores das metas (neste aparelho): antes de alterar, excluir ou
+  // restaurar um mês, e quando o servidor troca um mês que este aparelho tinha
+  // diferente. Guarda as 40 mais recentes.
+  const LS_VERSOES_METAS = 'cockpit_metas_versoes';
+  function getVersoesMetas() {
+    try { return JSON.parse(localStorage.getItem(LS_VERSOES_METAS)) || []; }
+    catch (e) { return []; }
+  }
+  function guardarVersaoMeta(chave, item, motivo) {
+    if (!item || typeof item !== 'object') return;
+    const lista = getVersoesMetas();
+    const json = JSON.stringify(item);
+    if (lista.some(function (h) { return h.chave === chave && JSON.stringify(h.item) === json; })) return;
+    lista.unshift({ chave: chave, item: item, motivo: motivo, em: new Date().toISOString() });
+    try { localStorage.setItem(LS_VERSOES_METAS, JSON.stringify(lista.slice(0, 40))); } catch (e) {}
+  }
+
   // Agenda (contatos do Caçador de Cliente): última lista carregada, pra
   // abrir sem internet, e as alterações que ainda não subiram pro servidor
   // ({ id: { por: código do vendedor ou '', mudancas: {...} } }).
@@ -110,6 +127,8 @@ Cockpit.State = (function () {
     statusLabel: statusLabel,
     getConfig: getConfig,
     saveConfigLocal: saveConfigLocal,
+    getVersoesMetas: getVersoesMetas,
+    guardarVersaoMeta: guardarVersaoMeta,
     getVendedores: getVendedores,
     saveVendedoresLocal: saveVendedoresLocal,
     getVendas: getVendas,

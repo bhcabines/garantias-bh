@@ -102,6 +102,7 @@ Cockpit.Auth = (function () {
     isUnlocked: isUnlocked,
     esquecer: esquecer,
     requireUnlock: requireUnlock,
+    tryUnlock: tryUnlock,
     currentUserName: currentUserName
   };
 })();

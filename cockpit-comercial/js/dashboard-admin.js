@@ -60,15 +60,26 @@ Cockpit.DashboardAdmin = (function () {
 
   function initMetasTab() {
     const selMes = document.getElementById('metaMesSel');
-    selMes.innerHTML = MESES.map(function (m, i) { return '<option value="' + (i + 1) + '">' + m + '</option>'; }).join('');
+    selMes.innerHTML = '<option value="">— escolha o mês —</option>' + MESES.map(function (m, i) { return '<option value="' + (i + 1) + '">' + m + '</option>'; }).join('');
 
-    const hoje = new Date();
-    selMes.value = hoje.getMonth() + 1;
-    document.getElementById('metaAno').value = hoje.getFullYear();
+    // Abre sempre com mês e ano em branco: nada de cair sozinho num mês já salvo.
+    selMes.value = '';
+    document.getElementById('metaAno').value = '';
 
     carregarMetaDoFormulario();
     selMes.addEventListener('change', carregarMetaDoFormulario);
     document.getElementById('metaAno').addEventListener('change', carregarMetaDoFormulario);
+    document.getElementById('metaAno').addEventListener('input', function () {
+      if (/^\d{4}$/.test(this.value)) carregarMetaDoFormulario();
+    });
+    document.getElementById('planoAviso').addEventListener('click', function (e) {
+      if (e.target.closest('#btnDestravarMeta')) pedirSenhaMeta(chaveDoForm(), 'alterar', function () { liberado = chaveDoForm(); carregarMetaDoFormulario(); });
+      if (e.target.closest('#btnCancelarAlteracaoMeta')) { liberado = ''; carregarMetaDoFormulario(); }
+    });
+    document.getElementById('tblHistMetas').addEventListener('click', function (e) {
+      const btn = e.target.closest('[data-restaurar]');
+      if (btn) restaurarVersao(Number(btn.dataset.restaurar));
+    });
     document.getElementById('metaDias').addEventListener('input', atualizarResumo);
 
     const tbody = document.querySelector('#tblPlanoMetas tbody');
@@ -112,14 +123,18 @@ Cockpit.DashboardAdmin = (function () {
     const partes = chave.split('-');
     document.getElementById('metaAno').value = partes[0];
     document.getElementById('metaMesSel').value = Number(partes[1]);
+    liberado = '';
     carregarMetaDoFormulario();
-    document.getElementById('metaDias').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    document.getElementById('metaMesSel').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    pedirSenhaMeta(chave, 'alterar', function () { liberado = chave; carregarMetaDoFormulario(); });
   }
 
   function excluirMetaMes(chave) {
-    if (!confirm('Excluir a meta de ' + labelMes(chave) + '? Essa ação não pode ser desfeita.')) return;
-
+    pedirSenhaMeta(chave, 'excluir', function () { excluirMetaMesConfirmado(chave); });
+  }
+  function excluirMetaMesConfirmado(chave) {
     const cfg = Cockpit.State.getConfig();
+    Cockpit.State.guardarVersaoMeta(chave, cfg[chave], 'excluída');
     delete cfg[chave];
     Cockpit.State.saveConfigLocal(cfg);
     Cockpit.Sync.pushConfig(cfg).catch(function () {});
@@ -127,8 +142,8 @@ Cockpit.DashboardAdmin = (function () {
     renderTabelaMetas();
     // Se o mês excluído é o que está aberto no formulário agora, recarrega o
     // formulário pra refletir que ele voltou a ficar vazio.
-    const mesAtual = chaveMesAno(document.getElementById('metaMesSel').value, document.getElementById('metaAno').value);
-    if (mesAtual === chave) carregarMetaDoFormulario();
+    if (chaveDoForm() === chave) { liberado = ''; carregarMetaDoFormulario(); }
+    renderHistMetas();
     if (window.Cockpit.DashboardGeral) Cockpit.DashboardGeral.render();
   }
 
@@ -136,15 +151,32 @@ Cockpit.DashboardAdmin = (function () {
   // com o mesmo total). Mês novo: começa com as diárias e as metas fixas do último
   // mês salvo — férias e coberturas são do mês, não passam pro seguinte.
   function carregarMetaDoFormulario() {
-    const chave = chaveMesAno(document.getElementById('metaMesSel').value, document.getElementById('metaAno').value);
+    const chave = chaveDoForm();
+    if (liberado !== chave) liberado = '';
     const cfg = Cockpit.State.getConfig();
     const roster = Cockpit.State.getVendedores();
+    if (!chave) {
+      plano = { diariaPorSetor: {}, vendedores: {} };
+      document.getElementById('metaDias').value = '';
+      estadoForm = 'vazio';
+      document.getElementById('planoAviso').innerHTML = '<div class="alert warn">Escolha o <b>mês</b> e o <b>ano</b> para ver ou lançar as metas.</div>';
+      document.getElementById('alertaSomaMetas').innerHTML = '';
+      renderDiarias();
+      renderPlano();
+      atualizarResumo();
+      return;
+    }
     const item = cfg[chave];
     let aviso = '';
+    estadoForm = item && liberado !== chave ? 'travado' : 'livre';
     if (item) {
       plano = Cockpit.Calc.planoDoMes(item, roster);
       document.getElementById('metaDias').value = item.diasTrabalhados || '';
-      if (!item.plano) aviso = '<div class="alert warn">Este mês foi salvo na tela antiga: as diárias e a lista abaixo foram montadas a partir do que estava salvo (o total confere). Ao salvar de novo, ele passa pro formato novo.</div>';
+      const quem = (item.atualizadoPor ? ' por ' + item.atualizadoPor : '') + (item.atualizadoEm ? ' em ' + dataHoraBR(item.atualizadoEm) : '');
+      aviso = estadoForm === 'travado'
+        ? '<div class="alert trava-meta"><div>🔒 <b>Metas de ' + labelMes(chave) + ' já salvas</b> (' + fmt(item.metaGeral) + ', salvas' + quem + '). Estão travadas para não serem alteradas sem querer.</div><button type="button" class="btn bo" id="btnDestravarMeta">✏️ Alterar metas deste mês</button></div>'
+        : '<div class="alert warn alterando-meta"><div>✏️ <b>Alterando as metas já salvas de ' + labelMes(chave) + '.</b> Ao salvar, elas substituem as anteriores (a versão anterior fica guardada em "Versões anteriores", lá embaixo).</div><button type="button" class="btn bgray" id="btnCancelarAlteracaoMeta">Cancelar alteração</button></div>';
+      if (!item.plano) aviso += '<div class="alert warn">Este mês foi salvo na tela antiga: as diárias e a lista abaixo foram montadas a partir do que estava salvo (o total confere). Ao salvar de novo, ele passa pro formato novo.</div>';
     } else {
       plano = { diariaPorSetor: {}, vendedores: {} };
       document.getElementById('metaDias').value = '';
@@ -159,6 +191,7 @@ Cockpit.DashboardAdmin = (function () {
       }
     }
     document.getElementById('planoAviso').innerHTML = aviso;
+    document.getElementById('alertaSomaMetas').innerHTML = '';
     renderDiarias();
     renderPlano();
     atualizarResumo();
@@ -178,6 +211,7 @@ Cockpit.DashboardAdmin = (function () {
         atualizarResumo();
       });
     });
+    aplicarTrava();
   }
 
   // Quem aparece na lista: todo mundo com setor, menos os inativos (a não ser que
@@ -241,6 +275,7 @@ Cockpit.DashboardAdmin = (function () {
       '</tr>';
     }).join('');
     tbody.querySelectorAll('tr[data-cod]').forEach(renderConta);
+    aplicarTrava();
   }
 
   // A conta da pessoa, com os campos do tipo dela. Os valores (dias do mês e
@@ -272,6 +307,7 @@ Cockpit.DashboardAdmin = (function () {
     tr.querySelector('.plano-conta').innerHTML = html;
     const valor = tr.querySelector('[data-campo="valor"]');
     if (valor) wireMascaraMoeda(valor);
+    aplicarTrava();
   }
 
   // Refeito a cada tecla: valores dentro das linhas, meta de cada pessoa, resumo
@@ -364,16 +400,147 @@ Cockpit.DashboardAdmin = (function () {
     atualizarResumo();
   }
 
+  /* ---- Trava das metas já salvas ----
+     Mês já salvo abre travado (só leitura). Para mudar ou excluir, um pop-up avisa
+     o que vai acontecer e pede a senha da Administração do Cockpit (conferida no
+     servidor). "liberado" é o mês destravado agora; trocar de mês ou salvar trava de novo. */
+  let liberado = '';
+  let estadoForm = 'vazio';   // vazio (sem mês/ano) | travado | livre
+
+  function chaveDoForm() {
+    const mes = document.getElementById('metaMesSel').value;
+    const ano = String(document.getElementById('metaAno').value || '').trim();
+    return mes && /^\d{4}$/.test(ano) && Number(ano) >= 2020 && Number(ano) <= 2100 ? chaveMesAno(mes, ano) : '';
+  }
+
+  function dataHoraBR(iso) {
+    const d = new Date(iso);
+    if (isNaN(d)) return '';
+    return d.toLocaleDateString('pt-BR') + ' às ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  }
+
+  function aplicarTrava() {
+    const painel = document.getElementById('tab-metas');
+    if (!painel) return;
+    const fechado = estadoForm !== 'livre';
+    painel.querySelector('.card').classList.toggle('metas-travadas', fechado);
+    painel.querySelector('.card').querySelectorAll('input, select, textarea').forEach(function (el) {
+      if (el.id === 'metaMesSel' || el.id === 'metaAno') return;
+      el.disabled = fechado;
+    });
+    document.getElementById('btnSalvarMetas').style.display = fechado ? 'none' : '';
+  }
+
+  // Pop-up "vai alterar/excluir" + senha. onOk só roda com a senha certa.
+  function pedirSenhaMeta(chave, acao, onOk) {
+    const cfg = Cockpit.State.getConfig();
+    if (!chave || !cfg[chave]) return;
+    const modal = document.getElementById('modalTravaMeta');
+    const input = document.getElementById('travaMetaSenha');
+    const erro = document.getElementById('travaMetaErro');
+    const btnOk = document.getElementById('btnTravaMetaOk');
+    document.getElementById('travaMetaTitulo').textContent = acao === 'excluir' ? '🗑️ Excluir metas salvas' : '✏️ Alterar metas salvas';
+    document.getElementById('travaMetaMsg').innerHTML = (acao === 'excluir'
+      ? 'Você vai <b>excluir</b> as metas de <b>' + labelMes(chave) + '</b>'
+      : 'Você vai <b>alterar</b> as metas de <b>' + labelMes(chave) + '</b>, que já estão salvas') +
+      ' (' + fmt(cfg[chave].metaGeral) + ').<br>Para continuar, digite a senha da Administração do Cockpit.';
+    btnOk.textContent = acao === 'excluir' ? 'Excluir' : 'Alterar';
+    btnOk.className = 'btn ' + (acao === 'excluir' ? 'bred' : 'bo');
+    erro.style.display = 'none';
+    input.value = '';
+    modal.classList.add('open');
+    setTimeout(function () { input.focus(); }, 50);
+
+    let conferindo = false;
+    function confirmar() {
+      if (conferindo) return;
+      if (!input.value.trim()) { erro.textContent = 'Digite a senha.'; erro.style.display = 'block'; input.focus(); return; }
+      conferindo = true;
+      btnOk.disabled = true;
+      erro.style.display = 'none';
+      Cockpit.Auth.tryUnlock(input.value).then(function (r) {
+        conferindo = false;
+        btnOk.disabled = false;
+        if (r.ok) { fechar(); onOk(); }
+        else { erro.textContent = r.erro; erro.style.display = 'block'; input.value = ''; input.focus(); }
+      });
+    }
+    function fechar() {
+      modal.classList.remove('open');
+      input.value = '';
+      btnOk.removeEventListener('click', confirmar);
+      document.getElementById('btnTravaMetaCancelar').removeEventListener('click', fechar);
+      document.getElementById('closeModalTravaMeta').removeEventListener('click', fechar);
+      input.removeEventListener('keydown', onEnter);
+    }
+    function onEnter(e) { if (e.key === 'Enter') confirmar(); if (e.key === 'Escape') fechar(); }
+    btnOk.addEventListener('click', confirmar);
+    document.getElementById('btnTravaMetaCancelar').addEventListener('click', fechar);
+    document.getElementById('closeModalTravaMeta').addEventListener('click', fechar);
+    input.addEventListener('keydown', onEnter);
+  }
+
+  // Versões anteriores guardadas neste aparelho (antes de cada alteração/exclusão,
+  // e quando o servidor troca uma meta que este aparelho tinha diferente).
+  function renderHistMetas() {
+    const tbody = document.querySelector('#tblHistMetas tbody');
+    if (!tbody) return;
+    const hist = Cockpit.State.getVersoesMetas();
+    if (!hist.length) {
+      tbody.innerHTML = '<tr class="empty-row"><td colspan="5">Nenhuma versão anterior guardada neste aparelho.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = hist.map(function (h, i) {
+      const it = h.item || {};
+      return '<tr><td>' + labelMes(h.chave) + '</td><td>' + fmt(it.metaGeral) + '</td><td>' + (it.diasTrabalhados || '—') + '</td>' +
+        '<td>' + h.motivo + ' em ' + dataHoraBR(h.em) + (it.atualizadoPor ? '<div class="muted">salva antes por ' + it.atualizadoPor + (it.atualizadoEm ? ' em ' + dataHoraBR(it.atualizadoEm) : '') + '</div>' : '') + '</td>' +
+        '<td><button type="button" class="btn bgray" data-restaurar="' + i + '">Restaurar</button></td></tr>';
+    }).join('');
+  }
+
+  function restaurarVersao(i) {
+    const h = Cockpit.State.getVersoesMetas()[i];
+    if (!h) return;
+    const cfg = Cockpit.State.getConfig();
+    const fazer = function () {
+      const atual = Cockpit.State.getConfig();
+      if (atual[h.chave]) Cockpit.State.guardarVersaoMeta(h.chave, atual[h.chave], 'substituída ao restaurar');
+      atual[h.chave] = Object.assign({}, h.item, { restauradoEm: new Date().toISOString(), restauradoPor: Cockpit.Auth.currentUserName() });
+      Cockpit.State.saveConfigLocal(atual);
+      Cockpit.Sync.pushConfig(atual).catch(function () {});
+      liberado = '';
+      renderTabelaMetas();
+      renderHistMetas();
+      if (chaveDoForm() === h.chave) carregarMetaDoFormulario();
+      if (window.Cockpit.DashboardGeral) Cockpit.DashboardGeral.render();
+      alert('Metas de ' + labelMes(h.chave) + ' restauradas: ' + fmt(h.item.metaGeral) + '.');
+    };
+    if (cfg[h.chave]) pedirSenhaMeta(h.chave, 'alterar', fazer);
+    else fazer();
+  }
+
   // Salva o plano por pessoa e, junto, os campos que o resto do Cockpit já lê
   // (Visão Geral, Minha Visão e Corrida não mudam nada).
   function salvarMetas() {
     const mes = document.getElementById('metaMesSel').value;
     const ano = document.getElementById('metaAno').value;
+    const chave = chaveDoForm();
     const dias = diasDoMes();
     const roster = Cockpit.State.getVendedores();
     const r = Cockpit.Calc.calcularPlanoMetas(plano, roster, dias);
 
     const alertaEl = document.getElementById('alertaSomaMetas');
+    if (!chave) {
+      alertaEl.innerHTML = '<div class="alert error">Escolha o mês e o ano das metas.</div>';
+      document.getElementById('metaMesSel').focus();
+      return;
+    }
+    const jaSalva = Cockpit.State.getConfig()[chave];
+    if (jaSalva && liberado !== chave) {
+      alertaEl.innerHTML = '<div class="alert error">As metas de ' + labelMes(chave) + ' já estão salvas e travadas. Use "Alterar metas deste mês" (pede a senha).</div>';
+      carregarMetaDoFormulario();
+      return;
+    }
     if (!dias) {
       alertaEl.innerHTML = '<div class="alert error">Preencha os dias trabalhados no mês.</div>';
       document.getElementById('metaDias').focus();
@@ -391,7 +558,8 @@ Cockpit.DashboardAdmin = (function () {
     Cockpit.State.SETORES.forEach(function (s) { diariaPorSetor[s] = Number(plano.diariaPorSetor[s]) || 0; });
 
     const cfg = Cockpit.State.getConfig();
-    cfg[chaveMesAno(mes, ano)] = Object.assign({}, r.config, {
+    if (cfg[chave]) Cockpit.State.guardarVersaoMeta(chave, cfg[chave], 'substituída');
+    cfg[chave] = Object.assign({}, r.config, {
       diasTrabalhados: dias,
       plano: { diariaPorSetor: diariaPorSetor, vendedores: vendedores },
       atualizadoEm: new Date().toISOString(), atualizadoPor: Cockpit.Auth.currentUserName()
@@ -399,10 +567,12 @@ Cockpit.DashboardAdmin = (function () {
     Cockpit.State.saveConfigLocal(cfg);
     Cockpit.Sync.pushConfig(cfg).catch(function () {});
 
-    document.getElementById('planoAviso').innerHTML = '';
+    liberado = '';
+    carregarMetaDoFormulario();   // volta travado
     renderTabelaMetas();
+    renderHistMetas();
     if (window.Cockpit.DashboardGeral) Cockpit.DashboardGeral.render();
-    alert('Metas de ' + MESES[mes - 1] + '/' + ano + ' salvas: ' + fmt(r.total) + '.');
+    alert('Metas de ' + MESES[mes - 1] + '/' + ano + (jaSalva ? ' alteradas' : ' salvas') + ': ' + fmt(r.total) + '. Elas ficam travadas: para mudar de novo, use "Alterar metas deste mês".');
   }
 
   function renderTabelaMetas() {
@@ -946,6 +1116,7 @@ Cockpit.DashboardAdmin = (function () {
   function init() {
     wireTabs();
     initMetasTab();
+    renderHistMetas();
     initVendedoresTab();
     initImportarTab();
     renderHistorico();
@@ -956,6 +1127,7 @@ Cockpit.DashboardAdmin = (function () {
     renderTabelaVendedores: renderTabelaVendedores,
     renderTabelaMetas: renderTabelaMetas,
     renderHistorico: renderHistorico,
-    refreshMetasForm: carregarMetaDoFormulario
+    refreshMetasForm: carregarMetaDoFormulario,
+    renderHistMetas: renderHistMetas
   };
 })();

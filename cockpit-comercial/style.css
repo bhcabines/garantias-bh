@@ -328,3 +328,9 @@ button.ag-chip:hover{box-shadow:0 0 0 2px rgba(0,0,0,.12)}
 .fh-caixa h2{font-size:1.15rem;margin-bottom:8px;color:var(--black)}
 .fh-msg{font-size:.88rem;color:var(--dark);line-height:1.5;margin-bottom:18px}
 .fh-caixa .btn{text-decoration:none}
+
+/* Metas já salvas: travadas (só leitura) até digitar a senha */
+.alert.trava-meta{background:#eef2ff;border:1px solid #c7d2fe;color:#3730a3;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.alert.alterando-meta{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.metas-travadas input:disabled,.metas-travadas select:disabled{background:#f3f4f6;color:#555;cursor:not-allowed}
+.metas-travadas #metaMesSel,.metas-travadas #metaAno{background:var(--white);color:inherit;cursor:auto}

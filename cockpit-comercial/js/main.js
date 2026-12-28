@@ -42,6 +42,10 @@
         if (Object.keys(config).length === 0 && Object.keys(Cockpit.State.getConfig()).length > 0) {
           Cockpit.Sync.pushConfig(Cockpit.State.getConfig()).catch(function () {});
         } else {
+          const local = Cockpit.State.getConfig();
+          Object.keys(local).forEach(function (k) {
+            if (JSON.stringify(local[k]) !== JSON.stringify(config[k])) Cockpit.State.guardarVersaoMeta(k, local[k], 'trocada pela versão do servidor');
+          });
           Cockpit.State.saveConfigLocal(config);
         }
       }
@@ -150,6 +154,7 @@
       Cockpit.DashboardAdmin.renderTabelaVendedores();
       Cockpit.DashboardAdmin.renderHistorico();
       Cockpit.DashboardAdmin.refreshMetasForm();
+      Cockpit.DashboardAdmin.renderHistMetas();
       Cockpit.DashboardIndividual.render();
       // Num aparelho novo, só agora dá pra saber se o login é de vendedor.
       Cockpit.Agenda.iniciarSeVendedor();
