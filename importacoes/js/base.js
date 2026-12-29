@@ -58,7 +58,9 @@ function avisoTopo(html, ruim) { const e = $('#avisoTopo'); if (!html) { e.style
 
 /* ---------- Constantes do negócio ---------- */
 
-const ETAPAS = [['rasc', 'Rascunho'], ['env', 'Pedido enviado'], ['prod', 'Em produção'], ['emb', 'Pronto p/ embarque'], ['trans', 'Em trânsito'], ['porto', 'No porto/aeroporto'], ['desemb', 'Desembaraço'], ['entr', 'Entregue']];
+// Etapas do pedido. As 4 primeiras (e "Recebido" em pedido antigo) a pessoa escolhe; Embarcado parcialmente,
+// Embarcado, Recebido parcialmente e Recebido saem dos envios (js/envios.js), quando o pedido tem peças embarcadas.
+const ETAPAS = [['rasc', 'Rascunho'], ['env', 'Solicitado'], ['prod', 'Em produção'], ['emb', 'Pronto p/ embarque'], ['embp', 'Embarcado parcialmente'], ['embt', 'Embarcado'], ['recp', 'Recebido parcialmente'], ['entr', 'Recebido']];
 const etI = k => Math.max(0, ETAPAS.findIndex(s => s[0] === k));
 const etL = k => ETAPAS[etI(k)][1];
 const etK = k => ETAPAS[etI(k)][0];
@@ -226,6 +228,7 @@ async function carregarTudo(silencioso) {
   if (silencioso) renderFundo(); else render();
   catalogarPecas();
   if (typeof renumerarPedidosDeCotacao === 'function') renumerarPedidosDeCotacao();
+  if (typeof migrarParaEnvios === 'function') migrarParaEnvios();
 }
 
 async function conferirMudancas() {
@@ -325,7 +328,7 @@ const docsOk = p => DOCS.filter(d => p.docs && p.docs[d[0]]).length;
 
 function atrasado(p) {
   return (p.pagamentos || []).some(x => x.pago !== 'sim' && x.data && dias(x.data) < 0) ||
-    (['env', 'prod'].includes(p.status) && p.prazoEntrega && dias(p.prazoEntrega) < 0);
+    (['env', 'prod', 'emb', 'embp'].includes(p.status) && p.prazoEntrega && dias(p.prazoEntrega) < 0);
 }
 
 // Lista do "Atenção agora": vencimentos, atrasos, chegadas e documentos faltando.
@@ -339,21 +342,24 @@ function alertas() {
       if (d < 0) out.push({ c: 'r', o: d, tipo: 'Pagamento vencido', t: `há ${d1(-d, 'dia', 'dias')}: ${fU(N(x.usd))}`, s, id: p.id, aba: 'pagamentos' });
       else if (d <= 10) out.push({ c: 'w', o: d, tipo: 'Pagamento', t: d === 0 ? `vence hoje: ${fU(N(x.usd))}` : `em ${d1(d, 'dia', 'dias')}: ${fU(N(x.usd))}`, s, id: p.id, aba: 'pagamentos' });
     });
-    if (['env', 'prod'].includes(k) && p.prazoEntrega) {
+    if (['env', 'prod', 'emb', 'embp'].includes(k) && p.prazoEntrega) {
       const d = dias(p.prazoEntrega);
-      if (d < 0) out.push({ c: 'r', o: d, tipo: 'Fornecedor atrasado', t: `${d1(-d, 'dia', 'dias')} além do prazo de entrega`, s, id: p.id, aba: 'itens' });
-      else if (d <= 7) out.push({ c: 'w', o: d, tipo: 'Prazo do fornecedor', t: `termina em ${d1(d, 'dia', 'dias')}`, s, id: p.id, aba: 'itens' });
+      const sd = k === 'embp' && typeof saldoPedido === 'function' ? saldoPedido(p) : null;
+      const falta = sd ? ` (faltam ${d1(sd.faltaItens, 'item', 'itens')} para enviar)` : '';
+      if (d < 0) out.push({ c: 'r', o: d, tipo: 'Fornecedor atrasado', t: `${d1(-d, 'dia', 'dias')} além do prazo de entrega${falta}`, s, id: p.id, aba: sd ? 'envios' : 'itens' });
+      else if (d <= 7) out.push({ c: 'w', o: d, tipo: 'Prazo do fornecedor', t: `termina em ${d1(d, 'dia', 'dias')}${falta}`, s, id: p.id, aba: sd ? 'envios' : 'itens' });
     }
-    if (k === 'trans' && p.eta) {
-      const d = dias(p.eta);
-      if (d < 0) out.push({ c: 'w', o: d, tipo: 'Chegada', t: `a data prevista passou há ${d1(-d, 'dia', 'dias')}: atualize a logística`, s, id: p.id, aba: 'logistica' });
-      else if (d <= 7) out.push({ c: 'b', o: d, tipo: 'Chegada', t: `a carga chega em ${d1(d, 'dia', 'dias')} (${fD(p.eta)})`, s, id: p.id, aba: 'logistica' });
-    }
-    if (['porto', 'desemb'].includes(k)) {
+    if (typeof enviosDoPedido === 'function' && enviosDoPedido(p).some(e => e.status === 'porto')) {
       const falta = DOCS.length - docsOk(p) - (p.docs && p.docs.nf ? 0 : 1);
       if (falta > 0) out.push({ c: 'w', o: 5, tipo: 'Documentos', t: `faltam ${d1(falta, 'documento', 'documentos')} para o desembaraço`, s, id: p.id, aba: 'documentos' });
     }
     if (k === 'entr' && !(p.docs && p.docs.nf)) out.push({ c: 'r', o: 0, tipo: 'Sem NF de entrada', t: 'mercadoria entregue sem a NF de entrada', s, id: p.id, aba: 'documentos' });
+  });
+  // Envios (containers): chegada prevista
+  if (typeof ENVIOS === 'function') ENVIOS().filter(e => e.status === 'trans' && e.eta).forEach(e => {
+    const d = dias(e.eta), s = envNum(e.num) + ' · ' + pedidosDoEnvio(e).map(p => p.num).join(', ');
+    if (d < 0) out.push({ c: 'w', o: d, tipo: 'Chegada', t: `a data prevista do container passou há ${d1(-d, 'dia', 'dias')}: atualize o envio ou anexe a DUIMP`, s, env: e.id });
+    else if (d <= 7) out.push({ c: 'b', o: d, tipo: 'Chegada', t: `o container chega em ${d1(d, 'dia', 'dias')} (${fD(e.eta)})`, s, env: e.id });
   });
   S.garantias.filter(g => g.status !== 'Encerrada' && g.data && dias(g.data) < -30).forEach(g => {
     const p = PED(g.pedidoId);

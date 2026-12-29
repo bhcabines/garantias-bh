@@ -75,7 +75,7 @@ function formPedido(p, fidPadrao) {
     titulo: novo ? 'Novo pedido' : 'Editar ' + p.num,
     html: campos([
       { k: 'num', l: 'Número do pedido', r: 1 }, { k: 'fornecedorId', l: 'Fornecedor', t: 'select', o: opcoesFornecedores(), r: 1 },
-      { k: 'data', l: 'Data do pedido', t: 'date' }, { k: 'status', l: 'Etapa', t: 'select', o: ETAPAS },
+      { k: 'data', l: 'Data do pedido', t: 'date' }, ...(!novo && saldoPedido(p).tem ? [] : [{ k: 'status', l: 'Etapa', t: 'select', o: ETAPAS.filter(([kk]) => ETAPAS_MANUAIS.includes(kk)) }]),
       { k: 'pi', l: 'Nº da proforma (PI)' }, { k: 'invoice', l: 'Nº da invoice' },
       { k: 'incoterm', l: 'Incoterm', t: 'select', o: INCOTERMS }, { k: 'prazoEntrega', l: 'Prazo de entrega do fornecedor', t: 'date', h: 'Quando a mercadoria deve ficar pronta.' },
       { k: 'condPgto', l: 'Condição de pagamento', inteiro: 1, h: 'Ex.: 30% de sinal e 70% antes do embarque' },
@@ -86,7 +86,7 @@ function formPedido(p, fidPadrao) {
     salvar: async fd => {
       const atual = novo ? p : PED(p.id) || p;
       const o = { ...atual, ...fd };
-      if (fd.status !== etK(atual.status)) o.datas = { ...(atual.datas || {}), [fd.status]: (atual.datas && atual.datas[fd.status]) || hoje() };
+      if (fd.status && fd.status !== etK(atual.status)) o.datas = { ...(atual.datas || {}), [fd.status]: (atual.datas && atual.datas[fd.status]) || hoje() };
       if (novo) o.datas = { [fd.status]: hoje() };
       const s = salvar('pedidos', o);
       if (novo) { UI.ped = s.id; UI.aba = 'itens'; UI.iq = ''; location.hash = 'pedidos'; toast('Pedido criado. Agora adicione os produtos.'); }
@@ -106,6 +106,7 @@ function formPedido(p, fidPadrao) {
 function mudarEtapa(pid, k) {
   const p = PED(pid);
   if (!p || etK(p.status) === k) return;
+  if (saldoPedido(p).tem) { toast('A etapa deste pedido sai dos envios.'); render(); return; }
   salvar('pedidos', { ...p, status: k, datas: { ...(p.datas || {}), [k]: (p.datas && p.datas[k]) || hoje() } });
   toast('Etapa: ' + etL(k));
   render();
@@ -741,7 +742,7 @@ const A = {
   grupoPed: id => { UI.gp[id] = !UI.gp[id]; render(); },
   novoPed: fid => formPedido(null, fid),
   editPed: id => formPedido(PED(id)),
-  avanca: id => { const p = PED(id); mudarEtapa(id, ETAPAS[etI(p.status) + 1][0]); },
+  avanca: id => { const p = PED(id); const prox = ETAPAS[etI(p.status) + 1]; if (prox && ETAPAS_MANUAIS.includes(prox[0])) mudarEtapa(id, prox[0]); else formPecasEnvio(null, id); },
   delPed: id => { const p = PED(id); confirmar('Excluir ' + p.num + '?', 'O pedido, os pagamentos e o checklist dele serão apagados. Isso não pode ser desfeito. (Produtos e cotações continuam.)', 'Excluir pedido', async () => { excluir('pedidos', id); UI.ped = null; render(); }); },
   addItem: id => escolherProdutoNoPedido(id),
   escolherItem: (id, b) => { const [pid, prid] = id.split('|'); adicionarItem(pid, prid); b.outerHTML = '<span class="chip chip-verde">adicionado</span>'; },
@@ -976,6 +977,7 @@ $('#modal').addEventListener('mousedown', e => { if (e.target.id === 'modal') fe
 
 Object.assign(A, A_COT);   // ações da tela de Cotações (js/cotacoes.js)
 Object.assign(A, A_COMPRA);   // pedido de compra (js/compra.js)
+Object.assign(A, A_ENV);   // envios / containers (js/envios.js)
 
 (async function iniciar() {
   $('#headerDate').textContent = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });

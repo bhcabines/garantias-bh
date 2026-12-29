@@ -24,6 +24,10 @@
   --et-porto:#4f46e5;
   --et-desemb:#8b5cf6;
   --et-entr:#16a34a;
+  --et-embp:#fb923c;
+  --et-embt:#0ea5e9;
+  --et-recp:#14b8a6;
+  --env-caminho:#8b5cf6;
 }
 
 *{margin:0;padding:0;box-sizing:border-box}
@@ -110,6 +114,8 @@ input[type=checkbox]{width:auto;accent-color:var(--orange)}
 .chip-azul{background:#dbeafe;color:#1d4ed8}
 .ponto{display:inline-block;width:9px;height:9px;border-radius:50%;flex:0 0 9px}
 .et-rasc{--et:var(--et-rasc)}.et-env{--et:var(--et-env)}.et-prod{--et:var(--et-prod)}.et-emb{--et:var(--et-emb)}
+.et-embp{--et:var(--et-embp)}.et-embt{--et:var(--et-embt)}.et-recp{--et:var(--et-recp)}
+.env-trans{--et:var(--et-trans)}.env-porto{--et:var(--et-porto)}.env-caminho{--et:var(--env-caminho)}.env-receb{--et:var(--et-entr)}
 .et-trans{--et:var(--et-trans)}.et-porto{--et:var(--et-porto)}.et-desemb{--et:var(--et-desemb)}.et-entr{--et:var(--et-entr)}
 .chip-etapa{background:#fff;border:1.5px solid var(--border);color:var(--dark)}
 .chip-etapa .ponto,.filtro .ponto{background:var(--et)}
@@ -413,3 +419,10 @@ table.faltas .col-obs{width:22%;min-width:150px}
   #buscaFaltas{max-width:none}
   table.faltas td .tbl-input.txt,table.faltas td .tbl-input.cod,table.faltas td .tbl-input.marca{width:62%;min-width:0}
 }
+
+/* Envios (containers) */
+.kb-card .kb-falta{color:#b45309;font-weight:700;white-space:normal}
+.env-card small{white-space:normal}
+.env-ped{border:1px solid var(--border);border-radius:12px;padding:12px;margin-bottom:12px}
+.env-ped-topo{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px;font-size:.86rem}
+.filtro .ponto.env-trans,.filtro .ponto.env-porto,.filtro .ponto.env-caminho,.filtro .ponto.env-receb{background:var(--et)}

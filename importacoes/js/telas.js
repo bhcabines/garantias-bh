@@ -11,6 +11,8 @@ const UI = {
   f: 'ativos',         // filtro da lista de pedidos
   q: '',               // busca na lista de pedidos
   gp: {},              // grupos de cotação abertos na lista de pedidos (id da cotação → true)
+  env: null,           // envio aberto (js/envios.js)
+  ef: 'ativos',        // filtro da lista de envios
   iq: '',              // busca nos itens do pedido
   in: 200,             // itens do pedido visíveis
   pq: '',              // busca em produtos
@@ -70,10 +72,11 @@ function campos(lista, d) {
 
 function cartaoKanban(p, filho) {
   const f = fin(p), late = atrasado(p);
-  const quando = ['trans', 'porto'].includes(p.status) && p.eta ? 'Chega ' + fD(p.eta)
-    : ['env', 'prod', 'emb'].includes(p.status) && p.prazoEntrega ? 'Prazo ' + fD(p.prazoEntrega)
-    : p.status === 'entr' ? 'Entregue ' + fD(p.datas && p.datas.entr) : '';
-  return `<button class="kb-card${late ? ' atrasado' : ''}${filho ? ' kb-filho' : ''}" data-a="ped" data-id="${esc(p.id)}"><b>${esc(p.num).replace(/_/g, '_<wbr>')}</b>${p.cotNum && !filho && !/^Order_/.test(p.num || '') ? `<small>Cotação ${rfqNum(p.cotNum)}</small>` : ''}<small>${esc(fcurto(p.fornecedorId))}</small><small class="num">${fU(f.fob)}</small>${quando ? `<small>${esc(quando)}</small>` : ''}${late ? '<small class="kb-alerta">⚠ atrasado</small>' : ''}</button>`;
+  const sd = ['embp', 'recp'].includes(p.status) ? saldoPedido(p) : null, cheg = ['embp', 'embt', 'recp'].includes(p.status) ? proximaChegada(p) : '';
+  const quando = cheg ? 'Chega ' + fD(cheg)
+    : ['env', 'prod', 'emb', 'embp'].includes(p.status) && p.prazoEntrega ? 'Prazo ' + fD(p.prazoEntrega)
+    : p.status === 'entr' ? 'Recebido ' + fD(p.datas && p.datas.entr) : '';
+  return `<button class="kb-card${late ? ' atrasado' : ''}${filho ? ' kb-filho' : ''}" data-a="ped" data-id="${esc(p.id)}"><b>${esc(p.num).replace(/_/g, '_<wbr>')}</b>${p.cotNum && !filho && !/^Order_/.test(p.num || '') ? `<small>Cotação ${rfqNum(p.cotNum)}</small>` : ''}<small>${esc(fcurto(p.fornecedorId))}</small><small class="num">${fU(f.fob)}</small>${sd && sd.faltaItens ? `<small class="kb-falta">falta enviar ${plural(sd.faltaItens, 'item', 'itens')}</small>` : ''}${quando ? `<small>${esc(quando)}</small>` : ''}${late ? '<small class="kb-alerta">⚠ atrasado</small>' : ''}</button>`;
 }
 
 // No painel, os pedidos da mesma cotação viram um cartão só; clicar abre os pedidos dela
@@ -100,7 +103,7 @@ function vPainel() {
   }
   const ativos = S.pedidos.filter(p => p.status !== 'entr' && etK(p.status) !== 'rasc');
   const aPagar = soma(S.pedidos.filter(p => etK(p.status) !== 'rasc'), p => fin(p).resta);
-  const caminho = S.pedidos.filter(p => ['trans', 'porto', 'desemb'].includes(p.status)).length;
+  const caminho = ENVIOS().filter(e => e.status !== 'receb').length;
   const prev = S.pedidos.flatMap(p => (p.pagamentos || []).filter(x => x.pago !== 'sim' && x.data).map(x => ({ ...x, p })));
   const v30 = soma(prev.filter(x => dias(x.data) <= 30), x => N(x.usd));
   const gA = S.garantias.filter(g => g.status !== 'Encerrada'), gC = soma(gA, g => N(g.valor));
@@ -117,14 +120,15 @@ function vPainel() {
   <div class="tiles">
     ${tile('A pagar aos fornecedores', fU(aPagar), '≈ ' + fR(aPagar * N(S.aj.cambio)))}
     ${tile('Vence em 30 dias', fU(v30), prev.some(x => dias(x.data) < 0) ? '⚠ tem pagamento vencido' : 'sem vencidos', prev.some(x => dias(x.data) < 0) ? 'ruim' : '')}
-    ${tile('Em trânsito ou no porto', caminho, 'cargas a caminho')}
+    ${tile('Containers a caminho', caminho, 'em trânsito, no porto ou vindo pra empresa')}
     ${tile('Garantias abertas', gA.length, gC ? fU(gC) + ' a recuperar' : 'nada a recuperar', gA.length ? 'ruim' : '')}
   </div>
   <div class="card"><h3 class="card-title">Pedidos por etapa <span class="muted" style="text-transform:none;letter-spacing:0;font-weight:500">clique num pedido para abrir · pedidos da mesma cotação ficam juntos, clique para ver · entregues somem depois de 45 dias</span></h3>
     <div class="kanban-wrap"><div class="kanban${/kb-card/.test(colunas) ? '' : ' kanban-sem-pedidos'}" style="grid-template-columns:${larguras.join(' ')}">${colunas}</div></div>
   </div>
+  ${quadroEnvios()}
   <div class="grid2">
-    <div class="card"><h3 class="card-title">Atenção agora</h3>${al.length ? al.slice(0, 12).map(a => `<div class="alerta ${a.c}" data-a="${a.gar ? 'editGar' : 'ped'}" data-id="${esc(a.gar || a.id)}" ${a.aba ? `data-aba="${a.aba}"` : ''}><span class="ponto"></span><div><span class="alerta-tipo">${esc(a.tipo)}</span> ${esc(a.t)}<small>${esc(a.s)}</small></div></div>`).join('') : '<div class="vazio">Nada pendente. Vencimentos, atrasos, chegadas e documentos faltando aparecem aqui.</div>'}</div>
+    <div class="card"><h3 class="card-title">Atenção agora</h3>${al.length ? al.slice(0, 12).map(a => `<div class="alerta ${a.c}" data-a="${a.gar ? 'editGar' : a.env ? 'env' : 'ped'}" data-id="${esc(a.gar || a.env || a.id)}" ${a.aba ? `data-aba="${a.aba}"` : ''}><span class="ponto"></span><div><span class="alerta-tipo">${esc(a.tipo)}</span> ${esc(a.t)}<small>${esc(a.s)}</small></div></div>`).join('') : '<div class="vazio">Nada pendente. Vencimentos, atrasos, chegadas e documentos faltando aparecem aqui.</div>'}</div>
     <div class="card"><h3 class="card-title">Próximos pagamentos</h3>${prev.length ? `<div class="table-wrap"><table><tbody>${prev.sort((a, b) => a.data < b.data ? -1 : 1).slice(0, 8).map(x => `<tr class="clicavel" data-a="ped" data-id="${esc(x.p.id)}" data-aba="pagamentos"><td><span class="num">${fD(x.data)}</span><span class="td-sub">${esc(x.p.num)} · ${esc(fcurto(x.p.fornecedorId))}${x.desc ? ' · ' + esc(x.desc) : ''}</span></td><td class="tr"><b class="num">${fU(N(x.usd))}</b><span class="td-sub">${dias(x.data) < 0 ? '<span class="chip chip-vermelho">vencido</span>' : dias(x.data) === 0 ? 'hoje' : 'em ' + plural(dias(x.data), 'dia', 'dias')}</span></td></tr>`).join('')}</tbody></table></div>` : '<div class="vazio">Sem pagamentos previstos. Lance o sinal e o saldo de cada pedido na aba Pagamentos.</div>'}</div>
   </div>`;
 }
@@ -281,23 +285,28 @@ function vPedidos() {
 function vPedido(p) {
   const f = fin(p), c = custo(p), fo = F(p.fornecedorId) || {}, k = etI(p.status);
   const gs = S.garantias.filter(g => g.pedidoId === p.id), gAb = gs.filter(g => g.status !== 'Encerrada').length;
+  const sp = saldoPedido(p), peloEnvio = sp.tem;
+  if (UI.aba === 'logistica') UI.aba = 'envios';
   const abas = [
     ['itens', 'Itens', `<span class="chip">${(p.itens || []).length}</span>`],
     ['pagamentos', 'Pagamentos', f.fob ? (f.resta ? `<span class="chip chip-amarelo">falta ${fU(f.resta)}</span>` : '<span class="chip chip-verde">pago</span>') : ''],
-    ['logistica', 'Logística', ''],
+    ['envios', 'Envios', sp.tem ? (sp.faltaItens ? `<span class="chip chip-amarelo">falta ${plural(sp.faltaItens, 'item', 'itens')}</span>` : '<span class="chip chip-verde">tudo embarcado</span>') : ''],
     ['custos', 'Custo por peça', ''],
     ['documentos', 'Documentos', `<span class="chip ${docsOk(p) === DOCS.length ? 'chip-verde' : ''}">${docsOk(p)}/${DOCS.length}</span>`],
     ['garantia', 'Garantia', gAb ? `<span class="chip chip-vermelho">${gAb}</span>` : '']
   ];
   if (!abas.some(a => a[0] === UI.aba)) UI.aba = 'itens';
   const etapas = ETAPAS.map(([kk, l], i) => `<span class="${i < k ? 'feita' : i === k ? 'atual' : ''}">${l}${p.datas && p.datas[kk] ? ` <small>${fD(p.datas[kk]).slice(0, 5)}</small>` : ''}</span>`).join('');
-  const conteudo = { itens: abaItens, pagamentos: abaPagamentos, logistica: abaLogistica, custos: abaCustos, documentos: abaDocumentos, garantia: abaGarantia }[UI.aba](p, f, c);
-  const quando = ['trans', 'porto', 'desemb'].includes(p.status) && p.eta ? ['Chegada prevista', fD(p.eta)] : ['Prazo do fornecedor', fD(p.prazoEntrega)];
+  const conteudo = { itens: abaItens, pagamentos: abaPagamentos, envios: abaEnvios, custos: abaCustos, documentos: abaDocumentos, garantia: abaGarantia }[UI.aba](p, f, c);
+  const cheg = peloEnvio ? proximaChegada(p) : '';
+  const quando = cheg ? ['Chegada prevista', fD(cheg)] : ['Prazo do fornecedor', fD(p.prazoEntrega)];
+  const proxManual = !peloEnvio && k < etI('emb') ? ETAPAS[k + 1] : null;
   return `<button class="btn blinha btn-pequeno voltar" data-a="voltar">← Todos os pedidos</button>
   ${topo(`${esc(p.num)} · ${esc(fo.nome || 'Sem fornecedor')}`,
     `Criado em ${fD(p.data)}${p.pi ? ' · PI ' + esc(p.pi) : ''}${p.invoice ? ' · Invoice ' + esc(p.invoice) : ''}${p.por ? ' · última alteração: ' + esc(p.por) : ''}${p.ex ? ' · <span class="chip">exemplo</span>' : ''}`,
-    `${k < ETAPAS.length - 1 ? `<button class="btn bo" data-a="avanca" data-id="${esc(p.id)}">Avançar para “${ETAPAS[k + 1][1]}” →</button>` : '<span class="chip chip-verde">Pedido entregue</span>'}
-     <select id="selEtapa" data-id="${esc(p.id)}" aria-label="Mudar a etapa" style="width:auto">${ETAPAS.map(([kk, l]) => `<option value="${kk}" ${kk === etK(p.status) ? 'selected' : ''}>Etapa: ${l}</option>`).join('')}</select>
+    `${proxManual ? `<button class="btn bo" data-a="avanca" data-id="${esc(p.id)}">Avançar para “${proxManual[1]}” →</button>` : ''}
+     ${p.status === 'entr' && !sp.faltaUn ? '<span class="chip chip-verde">Pedido recebido</span>' : `<button class="btn ${proxManual ? 'blinha' : 'bo'}" data-a="envDoPedido" data-id="${esc(p.id)}">🚢 Registrar envio</button>`}
+     ${peloEnvio ? `<span class="dica" title="Sai do que já foi embarcado e recebido nos envios">${chipEtapa(p.status)}</span>` : `<select id="selEtapa" data-id="${esc(p.id)}" aria-label="Mudar a etapa" style="width:auto">${ETAPAS.filter(([kk]) => ETAPAS_MANUAIS.includes(kk)).map(([kk, l]) => `<option value="${kk}" ${kk === etK(p.status) ? 'selected' : ''}>Etapa: ${l}</option>`).join('')}</select>`}
      <button class="btn blinha" data-a="editPed" data-id="${esc(p.id)}">✏️ Editar dados</button>`)}
   <div class="etapas">${etapas}</div>
   <div class="tiles tiles-mini">
@@ -315,11 +324,12 @@ function vPedido(p) {
 
 function abaItens(p, f) {
   const q = UI.iq.trim().toLowerCase();
+  const sp = saldoPedido(p), comEnvio = sp.tem;
   const todos = (p.itens || []).map((i, idx) => ({ i, idx, pr: P(i.produtoId) }));
   const lista = todos.filter(x => !q || [x.pr && x.pr.nome, x.pr && x.pr.sku, x.pr && x.pr.codForn, x.pr && x.pr.oem].join(' ').toLowerCase().includes(q));
   const visiveis = lista.slice(0, UI.in);
   const qtdTotal = soma(p.itens || [], i => N(i.q));
-  const prazo = p.prazoEntrega && ['env', 'prod'].includes(p.status) ? ` <span class="chip ${dias(p.prazoEntrega) < 0 ? 'chip-vermelho' : 'chip-azul'}">${dias(p.prazoEntrega) < 0 ? 'atrasado ' + (-dias(p.prazoEntrega)) + ' d' : 'faltam ' + dias(p.prazoEntrega) + ' d'}</span>` : '';
+  const prazo = p.prazoEntrega && ['env', 'prod', 'emb', 'embp'].includes(p.status) ? ` <span class="chip ${dias(p.prazoEntrega) < 0 ? 'chip-vermelho' : 'chip-azul'}">${dias(p.prazoEntrega) < 0 ? 'atrasado ' + (-dias(p.prazoEntrega)) + ' d' : 'faltam ' + dias(p.prazoEntrega) + ' d'}</span>` : '';
   return `<div class="btn-row-h" style="justify-content:space-between">
       <input type="search" id="buscaItens" class="busca" placeholder="Procurar item (nome, código, OEM)" value="${esc(UI.iq)}">
       <div class="btn-row-h">
@@ -331,17 +341,18 @@ function abaItens(p, f) {
       </div>
     </div>
     <p class="dica">Mude a quantidade, o preço ou as alíquotas direto na tabela: grava sozinho ao sair do campo.</p>
-    ${todos.length ? `<div class="table-wrap"><table class="fichas"><thead><tr><th>Foto</th><th>Produto</th><th class="tr">Qtd</th><th class="tr">Preço unit. (US$)</th><th class="tr">Total (US$)</th><th class="tr">II %</th><th class="tr">IPI %</th><th></th></tr></thead><tbody>${visiveis.map(({ i, idx, pr }) => `<tr>
+    ${todos.length ? `<div class="table-wrap"><table class="fichas"><thead><tr><th>Foto</th><th>Produto</th><th class="tr">Qtd</th>${comEnvio ? '<th class="tr">Enviado</th><th class="tr">Falta</th>' : ''}<th class="tr">Preço unit. (US$)</th><th class="tr">Total (US$)</th><th class="tr">II %</th><th class="tr">IPI %</th><th></th></tr></thead><tbody>${visiveis.map(({ i, idx, pr }) => `<tr>
         <td data-l="Foto">${fotoHtml(pr, true)}</td>
         <td data-l="Produto" style="min-width:200px"><b>${esc(pr ? pr.nome : 'Produto removido')}</b><span class="td-sub">${esc([pr && pr.sku, pr && pr.codForn && pr.codForn !== pr.sku ? 'forn. ' + pr.codForn : '', pr && pr.oem ? 'OEM ' + pr.oem : '', pr && pr.serie, i.cf && (!pr || i.cf !== pr.codForn) ? 'cód. forn. ' + i.cf : ''].filter(Boolean).join(' · '))}</span>${N(i.urg) > 0 ? `<span class="chip chip-urg">URGENTE · ${fQ(N(i.urg))} un. já</span>` : ''}${i.extra ? '<span class="chip chip-azul">item a mais</span>' : ''}</td>
         <td data-l="Qtd" class="tr"><input class="tbl-input" data-it="q" data-idx="${idx}" data-pid="${esc(p.id)}" value="${esc(fQ(N(i.q)))}" inputmode="decimal" aria-label="Quantidade"></td>
+        ${comEnvio ? (x => `<td data-l="Enviado" class="tr">${fQ(x ? x.enviada : 0)}</td><td data-l="Falta" class="tr">${x && x.falta ? `<b style="color:var(--bad-txt)">${fQ(x.falta)}</b>` : '<span class="chip chip-verde">ok</span>'}</td>`)(sp.por[i.produtoId]) : ''}
         <td data-l="Preço unit. (US$)" class="tr"><input class="tbl-input" data-it="preco" data-idx="${idx}" data-pid="${esc(p.id)}" value="${N(i.preco) ? esc(nf4.format(N(i.preco))) : ''}" placeholder="0,00" inputmode="decimal" aria-label="Preço unitário"></td>
         <td data-l="Total (US$)" class="tr"><b>${fU(N(i.q) * N(i.preco))}</b></td>
         <td data-l="II %" class="tr"><input class="tbl-input curto" data-it="ii" data-idx="${idx}" data-pid="${esc(p.id)}" value="${esc(fQ(N(i.ii)))}" inputmode="decimal" aria-label="Alíquota de II"></td>
         <td data-l="IPI %" class="tr"><input class="tbl-input curto" data-it="ipi" data-idx="${idx}" data-pid="${esc(p.id)}" value="${esc(fQ(N(i.ipi)))}" inputmode="decimal" aria-label="Alíquota de IPI"></td>
         <td><button class="icon-btn" data-a="rmItem" data-id="${esc(p.id)}" data-idx="${idx}" title="Tirar do pedido" aria-label="Tirar do pedido">✕</button></td>
       </tr>`).join('')}</tbody>
-      <tfoot><tr><td></td><td>Total ${esc(p.incoterm || '')}${q ? ' (pedido inteiro)' : ''}</td><td class="tr">${fQ(qtdTotal)}</td><td></td><td class="tr">${fU(f.fob)}</td><td></td><td></td><td></td></tr></tfoot></table></div>
+      <tfoot><tr><td></td><td>Total ${esc(p.incoterm || '')}${q ? ' (pedido inteiro)' : ''}</td><td class="tr">${fQ(qtdTotal)}</td>${comEnvio ? `<td class="tr">${fQ(sp.enviadaUn)}</td><td class="tr">${fQ(sp.faltaUn)}</td>` : ''}<td></td><td class="tr">${fU(f.fob)}</td><td></td><td></td><td></td></tr></tfoot></table></div>
       ${lista.length > visiveis.length ? `<p style="text-align:center"><button class="btn blinha" data-a="maisItens">Mostrar mais (${lista.length - visiveis.length} restantes)</button></p>` : ''}
       ${q && !lista.length ? '<div class="vazio">Nenhum item com esse texto.</div>' : ''}`
     : '<div class="vazio">Nenhum item ainda. Clique em “+ Adicionar produto” ou importe a planilha do pedido.</div>'}
@@ -566,7 +577,8 @@ const TELAS = { painel: vPainel, precotacao: vFaltantes, pedidos: vPedidos, forn
 
 function contadores() {
   const set = (id, v, cls) => { const e = $('#' + id); e.textContent = v || ''; e.className = 'nav-contador' + (cls ? ' ' + cls : ''); };
-  if (!carregado) { set('ctPedidos', ''); set('ctGarantias', ''); set('ctAlertas', ''); set('ctFaltantes', ''); return; }
+  if (!carregado) { set('ctPedidos', ''); set('ctGarantias', ''); set('ctAlertas', ''); set('ctFaltantes', ''); set('ctEnvios', ''); return; }
+  set('ctEnvios', ENVIOS().filter(e => e.status !== 'receb').length);
   set('ctFaltantes', FALTAS().filter(x => situ(x) === 'cotar').length);
   set('ctPedidos', S.pedidos.filter(p => p.status !== 'entr').length);
   set('ctGarantias', S.garantias.filter(g => g.status !== 'Encerrada').length, 'alerta');
@@ -629,5 +641,6 @@ function route() {
   UI.v = TELAS[h] ? h : 'painel';
   if (UI.v !== 'pedidos') UI.ped = null;
   if (UI.v !== 'cotacoes') UI.cot = null;
+  if (UI.v !== 'envios') UI.env = null;
   render();
 }
